@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main, chakshu]
+  pull_request:
+    branches: [main, chakshu]
+
+permissions:
+  contents: read
+
+jobs:
+  web-check:
+    name: Web Frontend Build & Types
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: TypeScript Typecheck
+        working-directory: web
+        run: npx tsc --noEmit
+
+      - name: Production Static Build
+        working-directory: web
+        run: npm run build
+
+  go-test:
+    name: Go Test & Build (${{ matrix.os }})
+    needs: web-check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Go
+        uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.4.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check Go Formatting
+        run: |
+          UNFORMATTED=$(gofmt -l .)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "Unformatted Go files detected:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: Go Vet
+        run: go vet ./...
+
+      - name: Run Unit Tests with Race Detector
+        run: go test -v -race -cover ./...
+
+      - name: Build Binary (Pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: 0
+        run: go build -v -ldflags="-s -w" -o chakshu ./cmd/chakshu
+
+      - name: Verify CLI Smoke Test
+        run: |
+          ./chakshu --help
+          ./chakshu count

@@ -23,10 +23,10 @@ const (
 type Decision string
 
 const (
-	DecisionObservedClean    Decision = "OBSERVED_CLEAN"
+	DecisionObservedClean     Decision = "OBSERVED_CLEAN"
 	DecisionDetectedViolation Decision = "DETECTED_VIOLATION"
-	DecisionEnforcedBlocked  Decision = "ENFORCED_BLOCKED"
-	DecisionRequireApproval  Decision = "REQUIRE_APPROVAL"
+	DecisionEnforcedBlocked   Decision = "ENFORCED_BLOCKED"
+	DecisionRequireApproval   Decision = "REQUIRE_APPROVAL"
 )
 
 // Correlation links events together in causal execution chains.

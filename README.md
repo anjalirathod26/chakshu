@@ -230,3 +230,24 @@ web/                  Next.js + TypeScript + Tailwind web dashboard
 - [x] Dark and Light theme toggle
 - [ ] Snapshot files before agent edits
 - [ ] `chakshu rollback <id>` (manual, user-triggered rollback)
+
+---
+
+## Documentation & Community
+
+- [Architecture & Internals](ARCHITECTURE.md)
+- [Agentic Development Standards](AGENTS.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security Policy](SECURITY.md)
+- [Governance Model](GOVERNANCE.md)
+- [Support & Troubleshooting](SUPPORT.md)
+- [Changelog](CHANGELOG.md)
+- [Roadmap](ROADMAP.md)
+
+---
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for details.
+

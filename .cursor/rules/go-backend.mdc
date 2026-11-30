@@ -1,0 +1,15 @@
+---
+description: Guidelines for Go backend development in Chakshu
+globs: **/*.go
+---
+# Go Backend Guidelines for Chakshu
+
+- **Formatting:** Use standard `gofmt` with tabs. Run `gofmt -w <file>` on save.
+- **Static Analysis:** Always verify `go vet ./...` passes without warnings.
+- **Dependencies:** Never add CGO or heavy third-party dependencies. Chakshu uses `modernc.org/sqlite` for database operations.
+- **Adapters:** When modifying transcript adapters, implement the `adapter.Adapter` interface in `internal/adapter/adapter.go`.
+- **Testing:**
+  - Place tests in `*_test.go`.
+  - Use `t.TempDir()` for all database and file operations.
+  - Never access or mutate `~/.chakshu/` during automated tests.
+  - Test functions must start with `Test` and remain strictly deterministic.

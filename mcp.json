@@ -24,7 +24,7 @@
       "command": "node",
       "args": [
         "/usr/local/bin/mcp-filesystem",
-        "/Users/anjalirathod/Workspace"
+        "/Users/shared/Workspace"
       ]
     },
     "remote-eval-service": {

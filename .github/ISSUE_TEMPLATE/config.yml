@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Reporting
+    url: https://github.com/qdevmahesh/chakshu/security/advisories/new
+    about: Report sensitive vulnerabilities privately. Do not open public issues for security exploits.
+  - name: Documentation & Architecture
+    url: https://github.com/qdevmahesh/chakshu/blob/main/ARCHITECTURE.md
+    about: Read the architecture specification and internals before reporting questions.

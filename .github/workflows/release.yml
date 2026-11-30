@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build Multi-Platform Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Web Static Assets
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Go
+        uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.4.0
+        with:
+          go-version-file: go.mod
+
+      - name: Compile Cross-Platform Binaries
+        run: |
+          mkdir -p bin/
+          VERSION="${GITHUB_REF_NAME}"
+          TARGETS=(
+            "linux/amd64/chakshu-linux-amd64"
+            "linux/arm64/chakshu-linux-arm64"
+            "darwin/amd64/chakshu-darwin-amd64"
+            "darwin/arm64/chakshu-darwin-arm64"
+          )
+
+          for target in "${TARGETS[@]}"; do
+            IFS="/" read -r os arch filename <<< "$target"
+            echo "Building $filename for $os/$arch..."
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build \
+              -trimpath \
+              -ldflags="-s -w -X main.version=$VERSION" \
+              -o "bin/$filename" \
+              ./cmd/chakshu
+          done
+
+      - name: Generate Checksums
+        working-directory: bin
+        run: sha256sum * > checksums.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@c95fe1489396fe8a9ec87453c663f5370d2ae54e # v2.2.1
+        with:
+          files: |
+            bin/*
+          draft: true
+          generate_release_notes: true

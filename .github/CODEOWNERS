@@ -1,0 +1,15 @@
+# Default code owners for the entire repository
+* @qdevmahesh
+
+# Backend Go code
+/cmd/ @qdevmahesh
+/internal/ @qdevmahesh
+
+# Web Frontend
+/web/ @qdevmahesh
+
+# Agentic & CI/CD Configurations
+/.github/ @qdevmahesh
+/.agents/ @qdevmahesh
+/AGENTS.md @qdevmahesh
+/CLAUDE.md @qdevmahesh

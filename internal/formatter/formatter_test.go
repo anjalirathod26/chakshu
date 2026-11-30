@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -448,7 +449,7 @@ func TestCurrentOutputToTargetOutputPending(t *testing.T) {
 	}
 
 	got := FormatRow(call, opts)
-	want := "2026-11-29 01:45:06 IST  codex  skill  skill-creator  ⏳ pending  sed -n '1,24p' ~/.codex/skills/.system/skill-creator/SKILL.md  #ab12cd34"
+	want := fmt.Sprintf("%s  codex  skill  skill-creator  ⏳ pending  sed -n '1,24p' ~/.codex/skills/.system/skill-creator/SKILL.md  #ab12cd34", ts.Local().Format("2006-01-02 15:04:05 MST"))
 
 	if got != want {
 		t.Errorf("\nGot:  %q\nWant: %q", got, want)
@@ -485,7 +486,7 @@ func TestTargetOutputCompletedLine(t *testing.T) {
 	}
 
 	got := FormatRow(call, opts)
-	want := "2026-11-29 01:45:06 IST  codex  skill  skill-creator  ✓ ok 0.2s  exit=0  sed -n '1,24p' ~/.codex/skills/.system/skill-creator/SKILL.md  #ab12cd34"
+	want := fmt.Sprintf("%s  codex  skill  skill-creator  ✓ ok 0.2s  exit=0  sed -n '1,24p' ~/.codex/skills/.system/skill-creator/SKILL.md  #ab12cd34", ts.Local().Format("2006-01-02 15:04:05 MST"))
 
 	if got != want {
 		t.Errorf("\nGot:  %q\nWant: %q", got, want)
