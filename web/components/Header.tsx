@@ -2,7 +2,6 @@
 
 import React from 'react';
 import {
-  Eye,
   RefreshCw,
   ShieldAlert,
   Terminal,
@@ -17,6 +16,7 @@ import {
   Layers,
   Check,
 } from 'lucide-react';
+import { ChakshuIcon } from './ChakshuIcon';
 import { MainView } from '../lib/router';
 import { UIMeta } from '../lib/types';
 
@@ -58,8 +58,8 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="header-container">
       <div className="header-left">
-        <div className="brand-logo" onClick={() => onNavigate('sessions')} style={{ cursor: 'pointer' }}>
-          <Eye size={22} className="text-accent" />
+        <div className="brand-logo" onClick={() => onNavigate('sessions')} style={{ cursor: 'pointer' }} title="Chakshu AI Agent Observability">
+          <ChakshuIcon size={26} />
         </div>
         <div>
           <div className="brand-title">
