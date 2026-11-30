@@ -34,29 +34,29 @@ const maxScan = 5000
 
 // UICall represents an enriched tool call record for dashboard visualization.
 type UICall struct {
-	ID               string   `json:"id"`
-	Agent            string   `json:"agent"`
-	Model            string   `json:"model,omitempty"`
-	SessionID        string   `json:"session_id"`
-	ShortSessionID   string   `json:"short_session_id"`
-	Tool             string   `json:"tool"`
-	Kind             string   `json:"kind"`
-	UnderlyingTool   string   `json:"underlying_tool,omitempty"`
-	Status           string   `json:"status"`
-	ExitCode         *int     `json:"exit_code,omitempty"`
-	DurationMS       int64    `json:"duration_ms"`
-	Timestamp        string   `json:"timestamp"`
-	CWD              string   `json:"cwd"`
-	Input            string   `json:"input"`
-	UnwrappedPayload string   `json:"unwrapped_payload"`
-	Output           string   `json:"output,omitempty"`
-	Risks              []string                  `json:"risks,omitempty"`
-	RiskLevel          string                    `json:"risk_level,omitempty"`
+	ID                 string                   `json:"id"`
+	Agent              string                   `json:"agent"`
+	Model              string                   `json:"model,omitempty"`
+	SessionID          string                   `json:"session_id"`
+	ShortSessionID     string                   `json:"short_session_id"`
+	Tool               string                   `json:"tool"`
+	Kind               string                   `json:"kind"`
+	UnderlyingTool     string                   `json:"underlying_tool,omitempty"`
+	Status             string                   `json:"status"`
+	ExitCode           *int                     `json:"exit_code,omitempty"`
+	DurationMS         int64                    `json:"duration_ms"`
+	Timestamp          string                   `json:"timestamp"`
+	CWD                string                   `json:"cwd"`
+	Input              string                   `json:"input"`
+	UnwrappedPayload   string                   `json:"unwrapped_payload"`
+	Output             string                   `json:"output,omitempty"`
+	Risks              []string                 `json:"risks,omitempty"`
+	RiskLevel          string                   `json:"risk_level,omitempty"`
 	CredentialAccesses []audit.CredentialAccess `json:"credential_accesses,omitempty"`
-	Tokens             int                       `json:"tokens"`
-	InputTokens      int      `json:"input_tokens"`
-	OutputTokens     int      `json:"output_tokens"`
-	TokensEstimated  bool     `json:"tokens_estimated"`
+	Tokens             int                      `json:"tokens"`
+	InputTokens        int                      `json:"input_tokens"`
+	OutputTokens       int                      `json:"output_tokens"`
+	TokensEstimated    bool                     `json:"tokens_estimated"`
 }
 
 // UISessionDetail holds complete session deep dive data for the frontend.
@@ -153,7 +153,7 @@ func toUICall(c event.ToolCall, now time.Time, opts formatter.FormatOptions) UIC
 		Input: c.Input, UnwrappedPayload: formatter.CleanPayload(c.Input, opts.HomeDir),
 		Output: c.Output, Risks: risks, RiskLevel: level,
 		CredentialAccesses: creds,
-		Tokens: in + out, InputTokens: in, OutputTokens: out, TokensEstimated: estimated,
+		Tokens:             in + out, InputTokens: in, OutputTokens: out, TokensEstimated: estimated,
 	}
 }
 

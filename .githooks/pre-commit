@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Git pre-commit hook for Chakshu
+set -e
+
+echo "==> Running Chakshu pre-commit checks..."
+
+# 1. Check for unformatted Go files
+UNFORMATTED=$(gofmt -l .)
+if [ -n "$UNFORMATTED" ]; then
+  echo "Error: Unformatted Go files detected:"
+  echo "$UNFORMATTED"
+  echo "Run 'make fmt' or 'gofmt -w .' to fix."
+  exit 1
+fi
+
+# 2. Run go vet
+echo "==> Running go vet..."
+go vet ./...
+
+# 3. Run unit tests
+echo "==> Running Go unit tests..."
+go test -count=1 ./...
+
+echo "==> All pre-commit checks passed successfully!"
+exit 0

@@ -1,6 +1,7 @@
 # Binaries (root level only)
 /chakshu
 /chakshu-*
+bin/
 
 # Environment & credentials
 .env
@@ -11,6 +12,7 @@
 web/node_modules/
 web/.next/
 web/out/
+*.tsbuildinfo
 
 # Database & local data
 *.db

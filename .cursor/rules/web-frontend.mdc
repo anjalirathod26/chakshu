@@ -1,0 +1,11 @@
+---
+description: Guidelines for Next.js and TypeScript frontend in Chakshu
+globs: web/**/*
+---
+# Web Frontend Guidelines for Chakshu
+
+- **Framework:** Next.js 16 with React 19, TypeScript, and static export (`output: 'export'`).
+- **Build Integration:** `npm run build` compiles static assets to `web/out/` and copies them into `../internal/ui/dist/` for Go embedding.
+- **Routing:** Use client-side hash routing (`web/lib/router.ts`) to ensure compatibility with embedded static HTTP serving. Do not rely on server-side Next.js route handlers.
+- **Type Safety:** Maintain interface definitions in `web/lib/types.ts`. Run `npx tsc --noEmit` to verify type safety.
+- **Styling:** Maintain clean CSS design system in `web/app/globals.css` with dark/light mode CSS custom variables.

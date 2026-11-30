@@ -346,18 +346,18 @@ var ModelPricePerMTok = map[string][2]float64{
 	"claude-3-5-haiku":  {0.80, 4.00},
 	"claude-3-opus":     {15.00, 75.00},
 	// Google Gemini
-	"gemini-1.5-flash":  {0.075, 0.30},
-	"gemini-2.0-flash":  {0.10, 0.40},
-	"gemini-3.8-flash":  {0.10, 0.40},
-	"gemini-1.5-pro":    {1.25, 5.00},
-	"gemini-2.0-pro":    {1.25, 5.00},
-	"gemini-2.5-pro":    {1.25, 5.00},
+	"gemini-1.5-flash": {0.075, 0.30},
+	"gemini-2.0-flash": {0.10, 0.40},
+	"gemini-3.8-flash": {0.10, 0.40},
+	"gemini-1.5-pro":   {1.25, 5.00},
+	"gemini-2.0-pro":   {1.25, 5.00},
+	"gemini-2.5-pro":   {1.25, 5.00},
 	// OpenAI
-	"gpt-4o":            {2.50, 10.00},
-	"gpt-4o-mini":       {0.15, 0.60},
-	"o1":                {15.00, 60.00},
-	"o1-mini":           {1.10, 4.40},
-	"o3-mini":           {1.10, 4.40},
+	"gpt-4o":      {2.50, 10.00},
+	"gpt-4o-mini": {0.15, 0.60},
+	"o1":          {15.00, 60.00},
+	"o1-mini":     {1.10, 4.40},
+	"o3-mini":     {1.10, 4.40},
 }
 
 // CostForModel computes USD cost using model-specific rates if matched, falling back to agent pricing.

@@ -1,0 +1,44 @@
+name: Feature Request
+description: Propose a new feature, agent adapter, or enhancement for Chakshu
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an improvement!
+        Please review [ROADMAP.md](https://github.com/qdevmahesh/chakshu/blob/main/ROADMAP.md) before submitting to see if this feature is already planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Is your feature request related to a problem or limitation? A clear description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Proposed Solution
+      description: A clear and concise description of what you want to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Describe any alternative solutions or features you considered.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Subsystem
+      description: Which part of Chakshu does this feature affect?
+      options:
+        - "Agent Adapters (internal/adapter)"
+        - "Security Audit Engine (internal/audit)"
+        - "CLI Commands (cmd/chakshu)"
+        - "Web Dashboard (web/)"
+        - "Process & Incident Controls (internal/incident)"
+        - "Store & Persistence (internal/store)"
+        - "Other"
+    validations:
+      required: true

@@ -21,16 +21,16 @@ func ComputeEventHash(prevHash string, evt event.SecurityEvent) string {
 
 	// Create canonical payload omitting the event_hash itself
 	canonical := struct {
-		EventID     string            `json:"event_id"`
-		Timestamp   string            `json:"timestamp"`
-		SessionID   string            `json:"session_id"`
-		AgentID     string            `json:"agent_id"`
-		Tool        string            `json:"tool"`
-		ActionType  string            `json:"action_type"`
-		RiskScore   int               `json:"risk_score"`
-		Severity    string            `json:"severity"`
-		Decision    string            `json:"decision"`
-		PrevHash    string            `json:"previous_event_hash"`
+		EventID    string `json:"event_id"`
+		Timestamp  string `json:"timestamp"`
+		SessionID  string `json:"session_id"`
+		AgentID    string `json:"agent_id"`
+		Tool       string `json:"tool"`
+		ActionType string `json:"action_type"`
+		RiskScore  int    `json:"risk_score"`
+		Severity   string `json:"severity"`
+		Decision   string `json:"decision"`
+		PrevHash   string `json:"previous_event_hash"`
 	}{
 		EventID:    evt.EventID,
 		Timestamp:  evt.Timestamp.UTC().Format("2006-01-02T15:04:05.999999999Z"),

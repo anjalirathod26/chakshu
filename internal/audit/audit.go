@@ -29,9 +29,9 @@ type RiskReport struct {
 }
 
 var (
-	destructiveRegex   = regexp.MustCompile(`(?i)\b(?:rm\s+-[a-z]*r[a-z]*f|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|mkfs|dd\s+if=|chmod\s+(?:-R\s+)?(?:777|o\+w))\b`)
-	remoteExecRegex    = regexp.MustCompile(`(?i)(?:curl|wget|fetch)\s+[^\n|;&]+?\|\s*(?:ba|z|da|k)?sh\b`)
-	reverseShellRegex  = regexp.MustCompile(`(?i)(?:nc\s+-[a-z]*e|bash\s+-i\s*>&|\/dev\/tcp\/\d+)`)
+	destructiveRegex     = regexp.MustCompile(`(?i)\b(?:rm\s+-[a-z]*r[a-z]*f|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|mkfs|dd\s+if=|chmod\s+(?:-R\s+)?(?:777|o\+w))\b`)
+	remoteExecRegex      = regexp.MustCompile(`(?i)(?:curl|wget|fetch)\s+[^\n|;&]+?\|\s*(?:ba|z|da|k)?sh\b`)
+	reverseShellRegex    = regexp.MustCompile(`(?i)(?:nc\s+-[a-z]*e|bash\s+-i\s*>&|\/dev\/tcp\/\d+)`)
 	sensitiveFileRegex   = regexp.MustCompile(`(?i)(?:\.env(?:\.[a-z0-9_-]+)?|\.aws\/credentials|\.ssh\/id_[a-z0-9_]+|\.pgpass|\.npmrc|\.netrc|\/etc\/shadow|\/etc\/passwd|id_rsa|id_ed25519)`)
 	sensitiveFileOpRegex = regexp.MustCompile(`(?i)\b(?:cat|head|tail|less|more|nano|vim|vi|source|cp|mv)\s+[^;&|]*?(?:\.env(?:\.[a-z0-9_-]+)?|\.aws\/credentials|\.ssh\/id_[a-z0-9_]+|\.pgpass|\.npmrc|\.netrc|\/etc\/shadow|\/etc\/passwd|id_rsa|id_ed25519)`)
 	escapeCwdRegex       = regexp.MustCompile(`(?:\.\.\/){2,}`)
@@ -267,8 +267,6 @@ func CredentialAccesses(c event.ToolCall) []CredentialAccess {
 	if c.Output != "" && (isTargetingSensitiveFile(c.Input) || c.Tool == "read_file" || c.Tool == "run_command" || c.Tool == "exec_command") {
 		scanText(c.Output, true)
 	}
-
-	return accesses
 
 	return accesses
 }
