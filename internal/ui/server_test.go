@@ -249,3 +249,28 @@ func TestCallsPaginationMessagesAndScopedStats(t *testing.T) {
 		t.Errorf("meta wrong: %+v err=%v", meta, err)
 	}
 }
+
+func TestStaticIconServing(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "icon_test.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	h := Handler(st)
+
+	for _, endpoint := range []string{"/icon.svg", "/chakshu.svg"} {
+		req := httptest.NewRequest("GET", endpoint, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s returned code %d, want 200", endpoint, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "<svg") || !strings.Contains(body, "Chakshu Eagle Icon") {
+			t.Errorf("GET %s body does not contain Chakshu SVG icon", endpoint)
+		}
+	}
+}

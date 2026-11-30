@@ -34,6 +34,8 @@ import (
 )
 
 func printUsage(w io.Writer) {
+	formatter.PrintBanner(w)
+	fmt.Fprintln(w)
 	fmt.Fprintln(w, `usage: chakshu <command>
 
   daemon                      watch agent transcripts and record tool calls
@@ -164,6 +166,7 @@ func main() {
 
 	switch os.Args[1] {
 	case "daemon":
+		formatter.PrintBanner(os.Stdout)
 		if err := pidfile.Acquire(); err != nil {
 			log.Fatal(err)
 		}
@@ -607,6 +610,7 @@ func main() {
 		port := fs.Int("port", 8080, "port number to listen on")
 		fs.Parse(os.Args[2:])
 
+		formatter.PrintBanner(os.Stdout)
 		if err := ui.Start(st, *host, *port); err != nil {
 			log.Fatalf("chakshu ui failed: %v", err)
 		}

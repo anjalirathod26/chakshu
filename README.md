@@ -1,6 +1,12 @@
-# Chakshu (चक्षु)
+<p align="center">
+  <img src="assets/chakshu.svg" alt="Chakshu Logo" width="128" height="128" />
+</p>
 
-*Sanskrit for "eye": a guardian eye for your AI agents.*
+<h1 align="center">Chakshu (चक्षु)</h1>
+
+<p align="center">
+  <em>Sanskrit for "eye": a guardian eye for your AI agents.</em>
+</p>
 
 Chakshu is a local-first observability and security monitoring tool for AI coding agents (**Codex**, **Claude Code**, **Gemini CLI / Antigravity**, etc.). It watches what your AI agents actually did: which tools they called, which skills they used, how long operations took, real token consumption & costs, and whether dangerous or sensitive commands were attempted.
 
