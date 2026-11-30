@@ -11,6 +11,8 @@ import {
   Incident,
   AgentProcess,
   PluginRecord,
+  GlobalMemoryOverview,
+  SessionMemoryDetail,
 } from './types';
 
 export async function fetchCalls(params?: CallsFilterParams): Promise<CallsResult> {
@@ -162,6 +164,22 @@ export async function fetchPluginDetail(id: string): Promise<PluginRecord | null
   if (!res.ok) {
     if (res.status === 404) return null;
     throw new Error(`Failed to fetch plugin detail: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchMemoryOverview(): Promise<GlobalMemoryOverview> {
+  const res = await fetch('/api/memory');
+  if (!res.ok) {
+    throw new Error(`Failed to fetch memory overview: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchSessionMemory(sessionId: string): Promise<SessionMemoryDetail> {
+  const res = await fetch(`/api/memory?session=${encodeURIComponent(sessionId)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch session memory: ${res.statusText}`);
   }
   return res.json();
 }

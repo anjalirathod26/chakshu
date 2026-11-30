@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Agent Memory Observability Engine (`internal/memory`): comprehensive 3-tier memory analytics covering working context window saturation, remaining turns to exhaustion forecasting, turn-by-turn growth curves, and context compaction event detection.
+- Context bloat hotspot detection identifying anomalous tool invocations injecting large token payloads into agent context.
+- Passive persistent knowledge memory bank discovery (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.gemini/rules/*.md`, `copilot-instructions.md`) with automated categorization and prompt token tax calculations.
+- Memory security and cross-rule conflict auditor detecting prompt injection directives, command execution risks, credential leaks, and contradictory directives.
+- CLI subcommand `chakshu memory [--session ID]` providing terminal progress gauges, bloat hotspots, and persistent rule tax reports.
+- Real-time OS process RAM (RSS in MB, VSZ, %MEM) tracking for active AI coding agent processes in `chakshu ps` and the Web UI.
+- REST API endpoint `/api/memory` and augmented `/api/session` memory payloads.
+- Interactive Web UI **Context & Memory** dashboard (`web/components/MemoryDetailView.tsx`) with saturation gauges, step trajectory sparklines, composition breakdowns, bloat hotspot cards, and persistent rule tables.
 - Installed Plugin Store & Supply-Chain Discovery Catalog (`internal/plugin`): passive multi-agent plugin discovery (Antigravity, Claude Code, Gemini CLI, Cursor), manifest parsing (`plugin.json`, `gemini-extension.json`, `.claude-plugin/plugin.json`), bundled capability inspection (Skills, Rules, MCP, Hooks), and static security auditing.
 - CLI subcommands `chakshu plugins` and `chakshu audit-plugins` for terminal inventory and integrity audits.
 - SQLite `plugin_inventory` persistence table with automated schema migrations.

@@ -25,6 +25,7 @@ cd web && npx tsc --noEmit && npm run build && cd ..
 ./chakshu daemon
 ./chakshu logs 20
 ./chakshu stats
+./chakshu memory
 ./chakshu audit
 ./chakshu plugins
 ./chakshu audit-plugins
@@ -40,7 +41,8 @@ cd web && npx tsc --noEmit && npm run build && cd ..
 - `internal/watcher/`: Incremental log polling with byte-offset checkpointing.
 - `internal/store/`: SQLite storage (`modernc.org/sqlite`, zero CGO).
 - `internal/audit/`: Anomaly detection rules (`audit.go`) and chain correlation (`chainer.go`).
-- `internal/incident/`: Process discovery and emergency controls.
+- `internal/incident/`: Process discovery (RSS RAM tracking) and emergency controls.
+- `internal/memory/`: 3-tier memory engine (context saturation, growth trajectory, bloat hotspots, persistent rule discovery, and token tax).
 - `internal/plugin/`: Installed agent plugin discovery, bundle capability cataloging, and supply-chain auditing.
 - `internal/ui/`: Embedded dashboard server serving Next.js static build from `dist/`.
 - `web/`: Next.js 16 + React 19 + TypeScript dashboard. Statically exported to `internal/ui/dist/`.
