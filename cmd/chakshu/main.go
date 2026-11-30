@@ -1,0 +1,659 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"chakshu/internal/adapter"
+	"chakshu/internal/audit"
+	"chakshu/internal/event"
+	"chakshu/internal/exporter"
+	"chakshu/internal/formatter"
+	"chakshu/internal/importer"
+	"chakshu/internal/incident"
+	"chakshu/internal/mcp"
+	"chakshu/internal/pidfile"
+	"chakshu/internal/skill"
+	"chakshu/internal/stats"
+	"chakshu/internal/store"
+	"chakshu/internal/ui"
+	"chakshu/internal/watcher"
+)
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `usage: chakshu <command>
+
+  daemon                      watch agent transcripts and record tool calls
+  stop                        stop the running daemon
+  reset [--yes] [--from-now]  clear recorded calls (use --from-now to only record future events)
+  count [--by session|agent|tool|kind]
+  logs  [N] [-f|--follow] [--limit N] [--session ID] [--agent NAME] [--status ok|fail|pending] [--full|--wide] [--details]
+  tail  [-n N] [--session ID] [--agent NAME]
+  stats [--session ID] [--agent NAME] [--limit N]
+  audit [--session ID] [--agent NAME] [--level low|medium|high|critical] [--limit N]
+  audit-mcp                   audit local MCP configuration manifests & secrets
+  audit-skills                audit local skill packages & prompt injection indicators
+  incidents                   list active and resolved security incidents
+  ps                          discover running AI agent processes (Claude, Codex, Gemini)
+  kill <pid> [action]         emergency kill switch with safety validation (action: terminate|kill|pause|resume)
+  import <path> [--agent NAME]
+  export [--format json|csv] [--session ID] [--agent NAME] [--limit N]
+  ui    [--host 127.0.0.1] [--port 8080]`)
+	os.Exit(2)
+}
+
+func reset(args []string) {
+	fsFlags := flag.NewFlagSet("reset", flag.ExitOnError)
+	yes := fsFlags.Bool("yes", false, "confirm without prompting")
+	fromNow := fsFlags.Bool("from-now", false, "skip past transcripts and only record new events going forward")
+	fsFlags.Parse(args)
+
+	running, err := pidfile.Running()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if running {
+		log.Fatal("stop the daemon before resetting logs (run `chakshu stop`)")
+	}
+	if !*yes {
+		promptMsg := "This clears recorded calls and offsets; the next daemon run will rescan transcripts. Continue? [y/N]: "
+		if *fromNow {
+			promptMsg = "This clears recorded calls and fast-forwards all transcripts to current position; only new events will be recorded. Continue? [y/N]: "
+		}
+		fmt.Fprint(os.Stderr, promptMsg)
+		var answer string
+		if _, err := fmt.Fscan(os.Stdin, &answer); err != nil || !(strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")) {
+			fmt.Fprintln(os.Stderr, "chakshu: reset cancelled")
+			return
+		}
+	}
+
+	path, err := store.DefaultPath()
+	if err != nil {
+		log.Fatal(err)
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer st.Close()
+
+	if *fromNow {
+		// Collect current file sizes across all registered agent transcript paths
+		offsets := make(map[string]int64)
+		for _, ad := range adapter.All() {
+			for _, root := range ad.Roots() {
+				_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+					if err != nil || d.IsDir() || !ad.Match(p) {
+						return nil
+					}
+					if fi, err := d.Info(); err == nil {
+						offsets[p] = fi.Size()
+					}
+					return nil
+				})
+			}
+		}
+
+		calls, files, err := st.ResetFromNow(offsets)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("chakshu: cleared %d calls and fast-forwarded %d files to current position; only new events will be recorded\n", calls, files)
+		return
+	}
+
+	calls, files, err := st.Reset()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("chakshu: cleared %d calls and %d file offsets; transcripts will be rescanned on next daemon start\n", calls, files)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	if os.Args[1] == "stop" {
+		pid, err := pidfile.Stop(10 * time.Second)
+		switch {
+		case err == nil:
+			fmt.Printf("chakshu: stopped daemon (pid %d)\n", pid)
+		case err == pidfile.ErrNotRunning:
+			fmt.Println("chakshu: daemon is not running")
+		default:
+			log.Fatal(err)
+		}
+		return
+	}
+	if os.Args[1] == "reset" {
+		reset(os.Args[2:])
+		return
+	}
+
+	path, err := store.DefaultPath()
+	if err != nil {
+		log.Fatal(err)
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer st.Close()
+
+	switch os.Args[1] {
+	case "daemon":
+		if err := pidfile.Acquire(); err != nil {
+			log.Fatal(err)
+		}
+		defer pidfile.Release()
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var wg sync.WaitGroup
+		for _, ad := range adapter.All() {
+			log.Printf("chakshu: watching %s %v", ad.Name(), ad.Roots())
+			wg.Add(1)
+			go func(ad adapter.Adapter) {
+				defer wg.Done()
+				watcher.Run(ctx, st, ad, time.Second)
+			}(ad)
+		}
+		<-ctx.Done()
+		log.Println("chakshu: stopping, finishing in-flight writes")
+		wg.Wait()
+
+	case "count":
+		fs := flag.NewFlagSet("count", flag.ExitOnError)
+		by := fs.String("by", "tool", "session|agent|tool|kind")
+		fs.Parse(os.Args[2:])
+		rows, err := st.CountBy(*by)
+		if err != nil {
+			log.Fatal(err)
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		total := 0
+		for _, r := range rows {
+			fmt.Fprintf(w, "%s\t%d\n", r.Key, r.N)
+			total += r.N
+		}
+		fmt.Fprintf(w, "TOTAL\t%d\n", total)
+		w.Flush()
+
+	case "logs":
+		limitVal := 20
+		rawArgs := os.Args[2:]
+		var flagArgs []string
+		for i, arg := range rawArgs {
+			if i == 0 {
+				if n, err := strconv.Atoi(arg); err == nil && n > 0 {
+					limitVal = n
+					continue
+				}
+			}
+			flagArgs = append(flagArgs, arg)
+		}
+
+		fs := flag.NewFlagSet("logs", flag.ExitOnError)
+		limit := fs.Int("limit", limitVal, "number of recent calls")
+		session := fs.String("session", "", "filter by full or short session ID")
+		statusFilter := fs.String("status", "", "filter by status (ok|fail|pending|stale)")
+		agentFilter := fs.String("agent", "", "filter by agent name")
+		full := fs.Bool("full", false, "disable payload truncation")
+		wide := fs.Bool("wide", false, "disable payload truncation (alias for --full)")
+		details := fs.Bool("details", false, "show redacted input previews and working directories")
+		follow := fs.Bool("f", false, "follow real-time incoming events")
+		fs.BoolVar(follow, "follow", false, "follow real-time incoming events")
+		fs.Parse(flagArgs)
+
+		// Check if positional limit was given after flags
+		if fs.NArg() > 0 {
+			if n, err := strconv.Atoi(fs.Arg(0)); err == nil && n > 0 {
+				*limit = n
+			}
+		}
+
+		opts := formatter.DefaultOptions()
+		opts.FullWidth = *full || *wide
+
+		if *follow {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			tailStream(ctx, st, *session, *agentFilter, opts)
+			return
+		}
+
+		// Query extra rows to ensure filters have enough candidates
+		queryLimit := *limit
+		if *session != "" || *statusFilter != "" || *agentFilter != "" {
+			if queryLimit < 100 {
+				queryLimit = 100
+			}
+		}
+
+		calls, err := st.Recent(queryLimit)
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		now := time.Now()
+		var filtered []event.ToolCall
+		for _, c := range calls {
+			if *session != "" && !formatter.MatchSessionID(*session, c.SessionID) {
+				continue
+			}
+			if *agentFilter != "" && !strings.EqualFold(c.Agent, *agentFilter) {
+				continue
+			}
+			if *statusFilter != "" {
+				st, _ := formatter.ResolveCallStatus(c, now, 5*time.Minute)
+				want := strings.ToLower(*statusFilter)
+				if want == "success" {
+					want = "ok"
+				} else if want == "failed" || want == "error" {
+					want = "fail"
+				}
+				if string(st) != want {
+					continue
+				}
+			}
+			filtered = append(filtered, c)
+			if len(filtered) >= *limit {
+				break
+			}
+		}
+
+		opts.Now = now
+
+		if *details {
+			// If details requested, show formatted row + extra cwd & output info
+			lines := formatter.FormatTable(filtered, opts)
+			for i, line := range lines {
+				c := filtered[i]
+				cwd := formatter.CollapseHome(c.CWD)
+				out := formatter.CleanPayload(c.Output, opts.HomeDir)
+				fmt.Printf("%s\t%s\t%s\n", line, cwd, out)
+			}
+		} else {
+			lines := formatter.FormatTable(filtered, opts)
+			for _, line := range lines {
+				fmt.Println(line)
+			}
+		}
+
+	case "tail":
+		fs := flag.NewFlagSet("tail", flag.ExitOnError)
+		session := fs.String("session", "", "filter by session ID")
+		agent := fs.String("agent", "", "filter by agent name")
+		full := fs.Bool("full", false, "disable payload truncation")
+		fs.Parse(os.Args[2:])
+
+		opts := formatter.DefaultOptions()
+		opts.FullWidth = *full
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		tailStream(ctx, st, *session, *agent, opts)
+
+	case "stats":
+		fs := flag.NewFlagSet("stats", flag.ExitOnError)
+		limit := fs.Int("limit", 500, "number of recent calls to analyze")
+		session := fs.String("session", "", "filter by session ID")
+		agent := fs.String("agent", "", "filter by agent name")
+		fs.Parse(os.Args[2:])
+
+		calls, err := st.Recent(*limit)
+		if err != nil {
+			log.Fatal(err)
+		}
+		var filtered []event.ToolCall
+		for _, c := range calls {
+			if *session != "" && !formatter.MatchSessionID(*session, c.SessionID) {
+				continue
+			}
+			if *agent != "" && !strings.EqualFold(c.Agent, *agent) {
+				continue
+			}
+			filtered = append(filtered, c)
+		}
+		summary := stats.ComputeSummary(filtered, time.Now())
+		opts := formatter.DefaultOptions()
+		fmt.Print(stats.FormatSummary(summary, opts.NoEmoji))
+
+	case "audit":
+		fs := flag.NewFlagSet("audit", flag.ExitOnError)
+		limit := fs.Int("limit", 200, "number of recent calls to inspect")
+		session := fs.String("session", "", "filter by session ID")
+		agent := fs.String("agent", "", "filter by agent name")
+		level := fs.String("level", "", "minimum risk level: low|medium|high|critical")
+		fs.Parse(os.Args[2:])
+
+		calls, err := st.Recent(*limit)
+		if err != nil {
+			log.Fatal(err)
+		}
+		opts := formatter.DefaultOptions()
+
+		found := 0
+		for _, c := range calls {
+			if *session != "" && !formatter.MatchSessionID(*session, c.SessionID) {
+				continue
+			}
+			if *agent != "" && !strings.EqualFold(c.Agent, *agent) {
+				continue
+			}
+			reports := audit.AnalyzeCall(c)
+			if len(reports) == 0 {
+				continue
+			}
+			highest := audit.HighestRisk(reports)
+			if *level != "" && strings.ToLower(string(highest)) != strings.ToLower(*level) {
+				continue
+			}
+			found++
+			badge := highest.Badge(opts.NoEmoji)
+			line := formatter.FormatRow(c, opts)
+			fmt.Printf("%s %s\n", badge, line)
+			for _, r := range reports {
+				fmt.Printf("   ↳ [%s] %s\n", r.Category, r.Description)
+			}
+		}
+		if found == 0 {
+			fmt.Println("chakshu: no security or safety risks detected in inspected calls")
+		}
+
+	case "import":
+		fs := flag.NewFlagSet("import", flag.ExitOnError)
+		agent := fs.String("agent", "", "restrict ingestion to a specific agent")
+		fs.Parse(os.Args[2:])
+		if fs.NArg() < 1 {
+			fmt.Fprintln(os.Stderr, "usage: chakshu import <file-or-dir-path> [--agent <name>]")
+			os.Exit(2)
+		}
+		targetPath := fs.Arg(0)
+		res, err := importer.ImportPath(st, targetPath, *agent)
+		if err != nil {
+			log.Fatalf("chakshu import failed: %v", err)
+		}
+		fmt.Printf("chakshu: imported %d tool calls from %d files (skipped %d non-matching files)\n",
+			res.CallsImported, res.FilesProcessed, res.FilesSkipped)
+
+	case "export":
+		fs := flag.NewFlagSet("export", flag.ExitOnError)
+		format := fs.String("format", "json", "export format: json|csv")
+		limit := fs.Int("limit", 1000, "number of recent calls to export")
+		session := fs.String("session", "", "filter by session ID")
+		agent := fs.String("agent", "", "filter by agent name")
+		fs.Parse(os.Args[2:])
+
+		calls, err := st.Recent(*limit)
+		if err != nil {
+			log.Fatal(err)
+		}
+		var filtered []event.ToolCall
+		for _, c := range calls {
+			if *session != "" && !formatter.MatchSessionID(*session, c.SessionID) {
+				continue
+			}
+			if *agent != "" && !strings.EqualFold(c.Agent, *agent) {
+				continue
+			}
+			filtered = append(filtered, c)
+		}
+		if strings.EqualFold(*format, "csv") {
+			if err := exporter.ExportCSV(os.Stdout, filtered); err != nil {
+				log.Fatal(err)
+			}
+		} else {
+			if err := exporter.ExportJSON(os.Stdout, filtered, true); err != nil {
+				log.Fatal(err)
+			}
+		}
+
+	case "audit-mcp":
+		cwd, _ := os.Getwd()
+		servers, err := mcp.ScanAndCatalog(st, cwd)
+		if err != nil {
+			log.Fatalf("chakshu audit-mcp failed: %v", err)
+		}
+		if len(servers) == 0 {
+			fmt.Println("chakshu: no MCP servers configured in current workspace or standard agent paths")
+			return
+		}
+		fmt.Printf("🔍 AUDITED %d MCP SERVERS:\n", len(servers))
+		for _, s := range servers {
+			statusTag := "✓ VERIFIED"
+			if s.TrustStatus == "untrusted" {
+				statusTag = "⚠️ UNTRUSTED"
+			} else if s.TrustStatus == "flagged" {
+				statusTag = "⚠️ FLAGGED"
+			}
+			fmt.Printf("  • %-16s %-12s (cmd: %s)\n", s.ServerName, statusTag, s.Command)
+			if s.EnvSecretsCount > 0 {
+				fmt.Printf("    ↳ Warning: %d credentials/secrets detected in env configuration\n", s.EnvSecretsCount)
+			}
+		}
+
+	case "audit-skills":
+		cwd, _ := os.Getwd()
+		skills, err := skill.ScanAndCatalogSkills(st, cwd)
+		if err != nil {
+			log.Fatalf("chakshu audit-skills failed: %v", err)
+		}
+		if len(skills) == 0 {
+			fmt.Println("chakshu: no SKILL.md instruction packages found in workspace or standard skill directories")
+			return
+		}
+		fmt.Printf("📦 AUDITED %d AGENT SKILLS:\n", len(skills))
+		for _, sk := range skills {
+			statusTag := "✓ VERIFIED"
+			if sk.TrustStatus == "untrusted" {
+				statusTag = "🚨 UNTRUSTED"
+			} else if sk.TrustStatus == "flagged" {
+				statusTag = "⚠️ FLAGGED"
+			}
+			hashPreview := sk.SHA256Hash
+			if len(hashPreview) > 12 {
+				hashPreview = hashPreview[:12] + "..."
+			}
+			fmt.Printf("  • %-24s %-12s sha256:%s (%s)\n", sk.SkillName, statusTag, hashPreview, sk.ManifestPath)
+			if sk.FindingsCount > 0 {
+				fmt.Printf("    ↳ Warning: %d security/prompt-injection findings detected\n", sk.FindingsCount)
+			}
+		}
+
+	case "incidents":
+		incidents, err := st.ListIncidents(50)
+		if err != nil {
+			log.Fatalf("chakshu incidents failed: %v", err)
+		}
+		if len(incidents) == 0 {
+			// Auto-ingest from existing flagged calls
+			calls, _ := st.Recent(5000)
+			mgr := incident.NewManager(st)
+			for _, c := range calls {
+				reports := audit.AnalyzeCall(c)
+				highest := audit.HighestRisk(reports)
+				if highest == audit.RiskCritical || highest == audit.RiskHigh {
+					secEvt := event.FromToolCall(c, "")
+					sev := event.SeverityHigh
+					if highest == audit.RiskCritical {
+						sev = event.SeverityCritical
+					}
+					secEvt.Security.Severity = sev
+					secEvt.Security.ThreatCategory = "SENSITIVE_RESOURCE_ACCESS"
+					for _, r := range reports {
+						secEvt.Security.PolicyViolations = append(secEvt.Security.PolicyViolations, event.PolicyViolation{
+							PolicyID:    "POL-SEC-001",
+							Name:        r.Description,
+							Description: r.Category,
+							Severity:    string(sev),
+						})
+					}
+					_, _ = mgr.IngestEvent(secEvt)
+				}
+			}
+			incidents, _ = st.ListIncidents(50)
+		}
+
+		if len(incidents) == 0 {
+			fmt.Println("chakshu: zero active or recorded security incidents")
+			return
+		}
+
+		fmt.Printf("🚨 TRACKED SECURITY INCIDENTS (%d):\n", len(incidents))
+		for _, inc := range incidents {
+			statusTag := "[" + inc.Status + "]"
+			if inc.Status == "OPEN" {
+				statusTag = "🚨 [OPEN]"
+			} else {
+				statusTag = "✓ [RESOLVED]"
+			}
+			fmt.Printf("  • %-12s %-10s %s (session #%s)\n", statusTag, inc.Severity, inc.Title, inc.SessionID[:min(8, len(inc.SessionID))])
+			if inc.TargetResource != "" {
+				fmt.Printf("    📁 Target Modified: %s (via %s)\n", inc.TargetResource, inc.Tool)
+			}
+			if len(inc.Lineage) > 0 {
+				fmt.Printf("    🔗 Lineage: %s\n", strings.Join(inc.Lineage, " ➔ "))
+			}
+			fmt.Printf("    ↳ Summary: %s (updated: %s)\n", inc.Summary, inc.UpdatedAt.Format(time.RFC822))
+		}
+
+	case "ps":
+		procs, err := incident.DiscoverAgentProcesses()
+		if err != nil {
+			log.Fatalf("chakshu ps failed: %v", err)
+		}
+		if len(procs) == 0 {
+			fmt.Println("chakshu: no active AI coding agent processes found on this system")
+			return
+		}
+		fmt.Printf("🤖 DISCOVERED %d ACTIVE AI AGENT PROCESSES:\n", len(procs))
+		for _, p := range procs {
+			cmdPreview := p.Command
+			if len(cmdPreview) > 80 {
+				cmdPreview = cmdPreview[:80] + "..."
+			}
+			fmt.Printf("  • PID %-7d %-16s %s\n", p.PID, p.Name, cmdPreview)
+		}
+
+	case "kill":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: chakshu kill <pid> [terminate|kill|pause|resume] [--force]")
+			os.Exit(2)
+		}
+		pidStr := os.Args[2]
+		pid, err := strconv.Atoi(pidStr)
+		if err != nil || pid <= 0 {
+			log.Fatalf("invalid process id %q: must be a positive integer", pidStr)
+		}
+
+		force := false
+		action := incident.ActionTerminate
+		for _, arg := range os.Args[3:] {
+			switch strings.ToLower(arg) {
+			case "--force", "-f":
+				force = true
+			case "kill":
+				action = incident.ActionKill
+			case "pause":
+				action = incident.ActionPause
+			case "resume":
+				action = incident.ActionResume
+			}
+		}
+
+		// Safety check: verify PID belongs to an AI agent before killing
+		proc, err := incident.ValidateAgentPID(pid)
+		if err != nil && !force {
+			log.Fatalf("⚠️  Safety Block: %v.\nTo prevent accidental system damage, Chakshu only terminates verified AI agent processes.\nPass --force to override.", err)
+		}
+
+		if proc != nil {
+			fmt.Printf("Targeting verified agent: %s (PID %d)\n", proc.Name, proc.PID)
+		}
+
+		res := incident.EnforceKillSwitch(pid, action)
+		if res.Success {
+			fmt.Printf("✓ %s\n", res.Message)
+		} else {
+			log.Fatalf("chakshu kill failed: %s", res.Message)
+		}
+
+	case "ui":
+		fs := flag.NewFlagSet("ui", flag.ExitOnError)
+		host := fs.String("host", "127.0.0.1", "host address to bind UI server")
+		port := fs.Int("port", 8080, "port number to listen on")
+		fs.Parse(os.Args[2:])
+
+		if err := ui.Start(st, *host, *port); err != nil {
+			log.Fatalf("chakshu ui failed: %v", err)
+		}
+
+	default:
+		usage()
+	}
+}
+
+func tailStream(ctx context.Context, st *store.Store, sessionFilter, agentFilter string, opts formatter.FormatOptions) {
+	seen := make(map[string]bool)
+	recent, err := st.Recent(20)
+	lastTS := time.Now().Add(-10 * time.Second)
+	if err == nil {
+		for _, c := range recent {
+			seen[c.ID] = true
+			if !c.Timestamp.IsZero() && c.Timestamp.After(lastTS) {
+				lastTS = c.Timestamp
+			}
+		}
+	}
+
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			calls, err := st.Since(lastTS, 50)
+			if err != nil {
+				continue
+			}
+			var toPrint []event.ToolCall
+			for _, c := range calls {
+				if !seen[c.ID] {
+					seen[c.ID] = true
+					if !c.Timestamp.IsZero() && c.Timestamp.After(lastTS) {
+						lastTS = c.Timestamp
+					}
+					if sessionFilter != "" && !formatter.MatchSessionID(sessionFilter, c.SessionID) {
+						continue
+					}
+					if agentFilter != "" && !strings.EqualFold(c.Agent, agentFilter) {
+						continue
+					}
+					toPrint = append(toPrint, c)
+				}
+			}
+			if len(toPrint) > 0 {
+				lines := formatter.FormatTable(toPrint, opts)
+				for _, line := range lines {
+					fmt.Println(line)
+				}
+			}
+		}
+	}
+}

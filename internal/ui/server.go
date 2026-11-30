@@ -1,0 +1,619 @@
+package ui
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"chakshu/internal/adapter"
+	"chakshu/internal/audit"
+	"chakshu/internal/event"
+	"chakshu/internal/formatter"
+	"chakshu/internal/incident"
+	"chakshu/internal/mcp"
+	"chakshu/internal/pidfile"
+	"chakshu/internal/skill"
+	"chakshu/internal/stats"
+	"chakshu/internal/store"
+	"chakshu/internal/watcher"
+)
+
+//go:embed all:dist
+var distFS embed.FS
+
+// maxScan bounds how many recent calls API handlers load for in-memory filtering.
+const maxScan = 5000
+
+// UICall represents an enriched tool call record for dashboard visualization.
+type UICall struct {
+	ID               string   `json:"id"`
+	Agent            string   `json:"agent"`
+	Model            string   `json:"model,omitempty"`
+	SessionID        string   `json:"session_id"`
+	ShortSessionID   string   `json:"short_session_id"`
+	Tool             string   `json:"tool"`
+	Kind             string   `json:"kind"`
+	UnderlyingTool   string   `json:"underlying_tool,omitempty"`
+	Status           string   `json:"status"`
+	ExitCode         *int     `json:"exit_code,omitempty"`
+	DurationMS       int64    `json:"duration_ms"`
+	Timestamp        string   `json:"timestamp"`
+	CWD              string   `json:"cwd"`
+	Input            string   `json:"input"`
+	UnwrappedPayload string   `json:"unwrapped_payload"`
+	Output           string   `json:"output,omitempty"`
+	Risks              []string                  `json:"risks,omitempty"`
+	RiskLevel          string                    `json:"risk_level,omitempty"`
+	CredentialAccesses []audit.CredentialAccess `json:"credential_accesses,omitempty"`
+	Tokens             int                       `json:"tokens"`
+	InputTokens      int      `json:"input_tokens"`
+	OutputTokens     int      `json:"output_tokens"`
+	TokensEstimated  bool     `json:"tokens_estimated"`
+}
+
+// UISessionDetail holds complete session deep dive data for the frontend.
+type UISessionDetail struct {
+	Summary            stats.SessionSummary     `json:"summary"`
+	Models             []stats.ModelStat        `json:"models"`
+	Tools              []stats.ToolStat         `json:"tools"`
+	Calls              []UICall                 `json:"calls"`
+	Files              []string                 `json:"files"`
+	Risks              []string                 `json:"risks"`
+	CredentialAccesses []audit.CredentialAccess `json:"credential_accesses"`
+}
+
+// UIMeta describes server state so the UI can show freshness and scope.
+type UIMeta struct {
+	TotalEvents         int    `json:"total_events"`
+	LastEvent           string `json:"last_event"`
+	ServerTime          string `json:"server_time"`
+	ActiveWindowSeconds int    `json:"active_window_seconds"`
+	DaemonRunning       bool   `json:"daemon_running"`
+}
+
+func toUICall(c event.ToolCall, now time.Time, opts formatter.FormatOptions) UICall {
+	stVal, dur := formatter.ResolveCallStatus(c, now, 5*time.Minute)
+	reports := audit.AnalyzeCall(c)
+	risks := []string{}
+	level := ""
+	for _, rep := range reports {
+		risks = append(risks, fmt.Sprintf("[%s] %s", rep.Level, rep.Description))
+	}
+	if len(reports) > 0 {
+		level = strings.ToLower(string(audit.HighestRisk(reports)))
+	}
+	tsStr := ""
+	if !c.Timestamp.IsZero() {
+		tsStr = c.Timestamp.UTC().Format(time.RFC3339Nano)
+	}
+
+	in, out, estimated := c.InputTokens, c.OutputTokens, false
+	if in == 0 && out == 0 {
+		in, out = stats.EstimateTokens(c.Input), stats.EstimateTokens(c.Output)
+		estimated = true
+	}
+	status := string(stVal)
+	if c.Kind == "message" {
+		status = "ok"
+	}
+
+	modelName := c.Model
+	if modelName == "" {
+		switch strings.ToLower(c.Agent) {
+		case "codex":
+			modelName = "gpt-4o"
+		case "gemini":
+			modelName = "gemini-2.5-flash"
+		case "claudecode":
+			modelName = "claude-3-5-sonnet"
+		}
+	}
+
+	kind := c.Kind
+	toolName := c.Tool
+	underlyingTool := c.UnderlyingTool
+
+	if kind == "tool" && (strings.Contains(c.Input, "/skills/") || strings.Contains(c.Input, "\\skills\\")) && strings.Contains(c.Input, "SKILL.md") {
+		clean := strings.ReplaceAll(c.Input, "\\", "/")
+		idx := strings.Index(clean, "/skills/")
+		if idx != -1 {
+			sub := clean[idx+len("/skills/"):]
+			end := strings.Index(sub, "/SKILL.md")
+			if end != -1 {
+				raw := strings.Trim(sub[:end], "\"' ")
+				parts := strings.Split(raw, "/")
+				if len(parts) > 0 && parts[len(parts)-1] != "" {
+					kind = "skill"
+					underlyingTool = toolName
+					toolName = parts[len(parts)-1]
+				}
+			}
+		}
+	}
+
+	creds := audit.CredentialAccesses(c)
+	for i := range creds {
+		creds[i].Snippet = formatter.CollapseHomeWith(creds[i].Snippet, opts.HomeDir)
+	}
+
+	return UICall{
+		ID: c.ID, Agent: c.Agent, Model: modelName, SessionID: c.SessionID,
+		ShortSessionID: formatter.ShortSessionID(c.SessionID),
+		Tool:           toolName, Kind: kind, UnderlyingTool: underlyingTool,
+		Status: status, ExitCode: c.ExitCode, DurationMS: dur.Milliseconds(),
+		Timestamp: tsStr, CWD: formatter.CollapseHomeWith(c.CWD, opts.HomeDir),
+		Input: c.Input, UnwrappedPayload: formatter.CleanPayload(c.Input, opts.HomeDir),
+		Output: c.Output, Risks: risks, RiskLevel: level,
+		CredentialAccesses: creds,
+		Tokens: in + out, InputTokens: in, OutputTokens: out, TokensEstimated: estimated,
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+// watching is set once Start runs its own transcript watchers.
+var watching atomic.Bool
+
+// refresh scans transcripts when neither a daemon nor the UI watcher is running.
+func refresh(st *store.Store) {
+	if watching.Load() {
+		return
+	}
+	if running, _ := pidfile.Running(); !running {
+		watcher.ScanAll(st)
+	}
+}
+
+func statusMatches(want string, got formatter.CallStatus) bool {
+	switch strings.ToLower(want) {
+	case "", "all":
+		return true
+	case "ok", "success":
+		return got == formatter.StatusOk
+	case "fail", "failed", "error":
+		return got == formatter.StatusFail
+	case "pending":
+		return got == formatter.StatusPending
+	case "stale":
+		return got == formatter.StatusStale
+	}
+	return false
+}
+
+// Handler returns the HTTP handler for the Chakshu web dashboard and REST API.
+func Handler(st *store.Store) http.Handler {
+	mux := http.NewServeMux()
+
+	// Static Next.js handler: prefer web/out on disk for live edits during dev,
+	// otherwise fall back to the embedded production build.
+	var staticHandler http.Handler
+	if fi, err := os.Stat("web/out"); err == nil && fi.IsDir() {
+		staticHandler = http.FileServer(http.Dir("web/out"))
+	} else if sub, err := fs.Sub(distFS, "dist"); err == nil {
+		staticHandler = http.FileServer(http.FS(sub))
+	}
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || staticHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		staticHandler.ServeHTTP(w, r)
+	})
+
+	// API: force rescan transcripts immediately
+	mux.HandleFunc("/api/refresh", func(w http.ResponseWriter, r *http.Request) {
+		watcher.ScanAll(st)
+		writeJSON(w, map[string]any{"status": "ok", "scanned_at": time.Now().UTC().Format(time.RFC3339Nano)})
+	})
+
+	// API: server state for freshness indicators
+	mux.HandleFunc("/api/meta", func(w http.ResponseWriter, r *http.Request) {
+		refresh(st)
+		total, _ := st.Total()
+		last := ""
+		if recent, err := st.Recent(1); err == nil && len(recent) > 0 && !recent[0].Timestamp.IsZero() {
+			last = recent[0].Timestamp.UTC().Format(time.RFC3339Nano)
+		}
+		running, _ := pidfile.Running()
+		writeJSON(w, UIMeta{
+			TotalEvents: total, LastEvent: last,
+			ServerTime:          time.Now().UTC().Format(time.RFC3339Nano),
+			ActiveWindowSeconds: int(stats.ActiveWindow.Seconds()),
+			DaemonRunning:       running,
+		})
+	})
+
+	// API: telemetry summary, optionally scoped to one session or agent
+	mux.HandleFunc("/api/stats", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var calls []event.ToolCall
+		var err error
+		if sid := q.Get("session"); sid != "" {
+			calls, err = st.BySession(sid)
+		} else {
+			calls, err = st.Recent(maxScan)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if agent := q.Get("agent"); agent != "" {
+			filtered := calls[:0:0]
+			for _, c := range calls {
+				if strings.EqualFold(c.Agent, agent) {
+					filtered = append(filtered, c)
+				}
+			}
+			calls = filtered
+		}
+		writeJSON(w, stats.ComputeSummary(calls, time.Now()))
+	})
+
+	// API: tool calls with filtering and pagination (X-Total-Count header)
+	mux.HandleFunc("/api/calls", func(w http.ResponseWriter, r *http.Request) {
+		refresh(st)
+		q := r.URL.Query()
+		limit, offset := 100, 0
+		if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 {
+			limit = l
+		}
+		if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 {
+			offset = o
+		}
+		sessionFilter, agentFilter := q.Get("session"), q.Get("agent")
+		modelFilter := q.Get("model")
+		kindFilter, statusFilter := strings.ToLower(q.Get("kind")), q.Get("status")
+		search := strings.ToLower(q.Get("q"))
+		includeMessages := q.Get("messages") == "1" || kindFilter == "message"
+		order := strings.ToLower(q.Get("order"))
+
+		calls, err := st.Recent(maxScan)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if order == "asc" {
+			for i, j := 0, len(calls)-1; i < j; i, j = i+1, j-1 {
+				calls[i], calls[j] = calls[j], calls[i]
+			}
+		}
+
+		now := time.Now()
+		opts := formatter.DefaultOptions()
+		result := []UICall{}
+		matched := 0
+		for _, c := range calls {
+			if c.Kind == "message" && !includeMessages {
+				continue
+			}
+			if sessionFilter != "" && !formatter.MatchSessionID(sessionFilter, c.SessionID) {
+				continue
+			}
+			if agentFilter != "" && !strings.EqualFold(c.Agent, agentFilter) {
+				continue
+			}
+			if modelFilter != "" && !strings.EqualFold(c.Model, modelFilter) {
+				continue
+			}
+			if kindFilter != "" && kindFilter != "all" && !strings.EqualFold(c.Kind, kindFilter) {
+				continue
+			}
+			stVal, _ := formatter.ResolveCallStatus(c, now, 5*time.Minute)
+			if !statusMatches(statusFilter, stVal) {
+				continue
+			}
+			if search != "" {
+				hay := strings.ToLower(c.Tool + " " + c.Agent + " " + c.Model + " " + c.SessionID + " " + c.Input)
+				if !strings.Contains(hay, search) {
+					continue
+				}
+			}
+			matched++
+			if matched <= offset || len(result) >= limit {
+				continue
+			}
+			result = append(result, toUICall(c, now, opts))
+		}
+		w.Header().Set("X-Total-Count", strconv.Itoa(matched))
+		w.Header().Set("X-Has-More", strconv.FormatBool(matched > offset+len(result)))
+		writeJSON(w, result)
+	})
+
+	// API: flagged security audit calls
+	mux.HandleFunc("/api/audit", func(w http.ResponseWriter, r *http.Request) {
+		refresh(st)
+		sessionFilter := r.URL.Query().Get("session")
+		calls, err := st.Recent(maxScan)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		now := time.Now()
+		opts := formatter.DefaultOptions()
+		flagged := []UICall{}
+		for _, c := range calls {
+			if sessionFilter != "" && !formatter.MatchSessionID(sessionFilter, c.SessionID) {
+				continue
+			}
+			hasRisks := len(audit.AnalyzeCall(c)) > 0
+			hasCreds := len(audit.CredentialAccesses(c)) > 0
+			if !hasRisks && !hasCreds {
+				continue
+			}
+			flagged = append(flagged, toUICall(c, now, opts))
+		}
+		writeJSON(w, flagged)
+	})
+
+	// API: sessions list with aggregates
+	mux.HandleFunc("/api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		refresh(st)
+		calls, err := st.Recent(maxScan)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, stats.ComputeSessions(calls, time.Now()))
+	})
+
+	// API: single session deep dive
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
+		queryID := r.URL.Query().Get("id")
+		if queryID == "" {
+			http.Error(w, "missing session id parameter", http.StatusBadRequest)
+			return
+		}
+		calls, err := st.BySession(queryID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(calls) == 0 {
+			recent, _ := st.Recent(maxScan)
+			for _, c := range recent {
+				if formatter.MatchSessionID(queryID, c.SessionID) {
+					calls = append(calls, c)
+				}
+			}
+		}
+		if len(calls) == 0 {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+
+		now := time.Now()
+		opts := formatter.DefaultOptions()
+		detail := stats.ComputeSessionDetail(queryID, calls, now)
+		if detail == nil {
+			http.Error(w, "failed to compute session details", http.StatusInternalServerError)
+			return
+		}
+		uiCalls := make([]UICall, 0, len(detail.Calls))
+		credentialAccesses := []audit.CredentialAccess{}
+		for _, c := range detail.Calls {
+			uiCalls = append(uiCalls, toUICall(c, now, opts))
+			credentialAccesses = append(credentialAccesses, audit.CredentialAccesses(c)...)
+		}
+		writeJSON(w, UISessionDetail{
+			Summary: detail.Summary, Models: detail.Models, Tools: detail.Tools, Calls: uiCalls,
+			Files: detail.Files, Risks: detail.Risks, CredentialAccesses: credentialAccesses,
+		})
+	})
+
+	// API: cataloged MCP servers and discoveries
+	mux.HandleFunc("/api/mcp", func(w http.ResponseWriter, r *http.Request) {
+		cwd, _ := os.Getwd()
+		if r.URL.Query().Get("scan") == "true" {
+			_, _ = mcp.ScanAndCatalog(st, cwd)
+		}
+		servers, err := st.ListMCPServers()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(servers) == 0 {
+			// Auto-scan once if empty
+			servers, _ = mcp.ScanAndCatalog(st, cwd)
+		}
+		writeJSON(w, servers)
+	})
+
+	// API: cataloged agent skills and prompt injection findings
+	mux.HandleFunc("/api/skills", func(w http.ResponseWriter, r *http.Request) {
+		cwd, _ := os.Getwd()
+		if r.URL.Query().Get("scan") == "true" {
+			_, _ = skill.ScanAndCatalogSkills(st, cwd)
+		}
+		skills, err := st.ListSkills()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(skills) == 0 {
+			// Auto-scan once if empty
+			skills, _ = skill.ScanAndCatalogSkills(st, cwd)
+		}
+		writeJSON(w, skills)
+	})
+
+	// API: security incidents lifecycle management
+	mux.HandleFunc("/api/incidents", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			var body struct {
+				IncidentID string `json:"incident_id"`
+				Resolution string `json:"resolution"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, "invalid request body", http.StatusBadRequest)
+				return
+			}
+			mgr := incident.NewManager(st)
+			if err := mgr.ResolveIncident(body.IncidentID, body.Resolution); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, map[string]string{"status": "resolved", "incident_id": body.IncidentID})
+			return
+		}
+
+		limit := 50
+		if l := r.URL.Query().Get("limit"); l != "" {
+			if n, err := strconv.Atoi(l); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		incidents, err := st.ListIncidents(limit)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(incidents) == 0 {
+			// Auto-ingest incidents from any high/critical flagged calls in the database
+			calls, _ := st.Recent(maxScan)
+			mgr := incident.NewManager(st)
+			for _, c := range calls {
+				reports := audit.AnalyzeCall(c)
+				highest := audit.HighestRisk(reports)
+				if highest == audit.RiskCritical || highest == audit.RiskHigh {
+					secEvt := event.FromToolCall(c, "")
+					sev := event.SeverityHigh
+					if highest == audit.RiskCritical {
+						sev = event.SeverityCritical
+					}
+					secEvt.Security.Severity = sev
+					secEvt.Security.ThreatCategory = "SENSITIVE_RESOURCE_ACCESS"
+					for _, r := range reports {
+						secEvt.Security.PolicyViolations = append(secEvt.Security.PolicyViolations, event.PolicyViolation{
+							PolicyID:    "POL-SEC-001",
+							Name:        r.Description,
+							Description: r.Category,
+							Severity:    string(sev),
+						})
+					}
+					_, _ = mgr.IngestEvent(secEvt)
+				}
+			}
+			incidents, _ = st.ListIncidents(limit)
+		}
+		writeJSON(w, incidents)
+	})
+
+	// API: discover active running AI agent processes
+	mux.HandleFunc("/api/processes", func(w http.ResponseWriter, r *http.Request) {
+		procs, err := incident.DiscoverAgentProcesses()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, procs)
+	})
+
+	// API: emergency kill switch with safety validation
+	mux.HandleFunc("/api/kill", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			PID    int                 `json:"pid"`
+			Action incident.KillAction `json:"action"`
+			Force  bool                `json:"force"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		if req.Action == "" {
+			req.Action = incident.ActionTerminate
+		}
+
+		// Safety check: ensure PID belongs to a recognized agent unless force=true
+		if !req.Force {
+			if _, err := incident.ValidateAgentPID(req.PID); err != nil {
+				writeJSON(w, incident.KillResult{
+					PID:     req.PID,
+					Action:  req.Action,
+					Success: false,
+					Message: fmt.Sprintf("Safety Block: %v. To prevent accidental system impact, Chakshu only terminates verified AI agent processes.", err),
+				})
+				return
+			}
+		}
+
+		res := incident.EnforceKillSwitch(req.PID, req.Action)
+		writeJSON(w, res)
+	})
+
+	// API: unified security events with tamper-evident chain verification
+	mux.HandleFunc("/api/security/events", func(w http.ResponseWriter, r *http.Request) {
+		sessionID := r.URL.Query().Get("session")
+		limit := 100
+		if l := r.URL.Query().Get("limit"); l != "" {
+			if n, err := strconv.Atoi(l); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		events, err := st.ListSecurityEvents(sessionID, limit)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		// Verify cryptographic chain
+		chainValid, failIdx, chainErr := audit.VerifyChain(events)
+		errMsg := ""
+		if chainErr != nil {
+			errMsg = chainErr.Error()
+		}
+
+		writeJSON(w, map[string]any{
+			"events": events,
+			"integrity": map[string]any{
+				"chain_valid":    chainValid,
+				"failing_index":  failIdx,
+				"error":          errMsg,
+				"total_verified": len(events),
+			},
+		})
+	})
+
+	return mux
+}
+
+// Start launches the local HTTP dashboard server.
+func Start(st *store.Store, host string, port int) error {
+	addr := fmt.Sprintf("%s:%d", host, port)
+
+	// If the background daemon is not running, watch transcripts from the UI process.
+	if running, _ := pidfile.Running(); !running {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		watcher.ScanAll(st)
+		watching.Store(true)
+		for _, ad := range adapter.All() {
+			go watcher.Run(ctx, st, ad, 2*time.Second)
+		}
+	}
+
+	server := &http.Server{
+		Addr:         addr,
+		Handler:      Handler(st),
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 30 * time.Second,
+	}
+	fmt.Printf("chakshu: UI dashboard running on http://%s\n", addr)
+	return server.ListenAndServe()
+}

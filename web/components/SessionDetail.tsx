@@ -1,0 +1,606 @@
+'use client';
+
+import React, { useState } from 'react';
+import { SessionDetail as SessionDetailType } from '../lib/types';
+import { TraceList } from './TraceList';
+import {
+  formatDuration,
+  formatTokens,
+  formatCost,
+  formatRelativeTime,
+  formatDateTime,
+  formatModelName,
+  collapseHome,
+  getAgentColor,
+} from '../lib/format';
+import { SessionSubTab } from '../lib/router';
+import {
+  Copy,
+  Check,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Zap,
+  FileCode,
+  Cpu,
+  Coins,
+  Share2,
+  Folder,
+  ShieldCheck,
+  KeyRound,
+  Terminal,
+  Lock,
+  EyeOff,
+  Layers,
+} from 'lucide-react';
+
+interface SessionDetailProps {
+  detail: SessionDetailType | null;
+  currentSubTab: SessionSubTab;
+  onSubTabChange: (tab: SessionSubTab) => void;
+}
+
+export const SessionDetail: React.FC<SessionDetailProps> = ({
+  detail,
+  currentSubTab,
+  onSubTabChange,
+}) => {
+  const [copiedUUID, setCopiedUUID] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const credentialAccesses = detail?.credential_accesses || [];
+  const credential_accesses = credentialAccesses;
+
+  // Group secret variable accesses by tool (Hooks must always run unconditionally at top)
+  const toolSecretsMap = React.useMemo(() => {
+    const map: Record<string, { tool: string; variables: Set<string>; types: Set<string>; accesses: typeof credentialAccesses }> = {};
+    for (const acc of credentialAccesses) {
+      const t = acc.tool || 'unknown';
+      if (!map[t]) {
+        map[t] = { tool: t, variables: new Set(), types: new Set(), accesses: [] };
+      }
+      map[t].accesses.push(acc);
+      if (acc.variable) {
+        map[t].variables.add(acc.variable);
+      }
+      if (acc.access_type || acc.type) {
+        map[t].types.add(acc.access_type || acc.type || 'Secret Access');
+      }
+    }
+    return Object.values(map);
+  }, [credentialAccesses]);
+
+  const distinctVariables = React.useMemo(() => {
+    const s = new Set<string>();
+    for (const acc of credentialAccesses) {
+      if (acc.variable) s.add(acc.variable);
+    }
+    return Array.from(s);
+  }, [credentialAccesses]);
+
+  if (!detail) {
+    return (
+      <div className="session-empty-selection">
+        <Clock size={32} className="text-muted" />
+        <div className="empty-title">No Session Selected</div>
+        <div className="empty-desc">
+          Select an agent session from the sidebar to inspect its execution trace, token consumption, and touched files.
+        </div>
+      </div>
+    );
+  }
+
+  const { summary, tools = [], calls = [], files = [], risks = [], models = [] } = detail;
+  const agentStyle = getAgentColor(summary.agent);
+
+  const primaryModel = summary.primary_model || (models.length > 0 ? models[0].model : '');
+
+  const copyUUID = () => {
+    navigator.clipboard.writeText(summary.session_id);
+    setCopiedUUID(true);
+    setTimeout(() => setCopiedUUID(false), 1500);
+  };
+
+  const copyShareLink = () => {
+    if (typeof window === 'undefined') return;
+    const url = `${window.location.origin}${window.location.pathname}#/sessions/${summary.session_id}/${currentSubTab}`;
+    navigator.clipboard.writeText(url);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1500);
+  };
+
+  const renderSemanticValue = (val: string) => {
+    if (!val) return <code>••••••••</code>;
+    if (val.startsWith('[SECRET:')) {
+      return (
+        <span className="semantic-tag semantic-tag-secret" title="Secret credential">
+          <Lock size={11} />
+          <code>{val}</code>
+        </span>
+      );
+    }
+    if (val.startsWith('[AUTH:')) {
+      return (
+        <span className="semantic-tag semantic-tag-auth" title="Authentication header">
+          <ShieldCheck size={11} />
+          <code>{val}</code>
+        </span>
+      );
+    }
+    if (val.startsWith('[ENV:')) {
+      return (
+        <span className="semantic-tag semantic-tag-env" title="Environment variable reference">
+          <KeyRound size={11} />
+          <code>{val}</code>
+        </span>
+      );
+    }
+    return (
+      <span className="semantic-tag semantic-tag-config" title="Configuration value">
+        <code>{val}</code>
+      </span>
+    );
+  };
+
+  return (
+    <div className="session-workspace">
+      {/* 1. Hero Command Bar */}
+      <div className="session-hero-banner">
+        <div className="hero-top-row">
+          <div className="hero-identifiers">
+            <div className="hero-id-badges">
+              <span className="hero-short-id">{summary.short_session_id}</span>
+              <span className={`badge badge-agent ${agentStyle.text}`}>{summary.agent}</span>
+              {primaryModel && (
+                <span className="badge badge-model" title={`Primary model: ${primaryModel}`}>
+                  <Cpu size={11} /> {formatModelName(primaryModel)}
+                </span>
+              )}
+
+              {summary.status === 'active' || summary.is_active ? (
+                <span className="badge badge-pending">
+                  <Clock size={11} className="pulse-icon" /> In Progress
+                </span>
+              ) : summary.status === 'failed' || summary.failed_calls > 0 ? (
+                <span className="badge badge-fail">
+                  <XCircle size={11} /> {summary.failed_calls} Failed
+                </span>
+              ) : (
+                <span className="badge badge-ok">
+                  <CheckCircle2 size={11} /> Completed
+                </span>
+              )}
+
+              {summary.risks_count > 0 && (
+                <span className="badge badge-risk">
+                  <AlertTriangle size={11} /> {summary.risks_count} Risk
+                </span>
+              )}
+            </div>
+
+            {/* Prompt / Title */}
+            {summary.title && (
+              <div className="hero-session-title" title={summary.title}>
+                {summary.title}
+              </div>
+            )}
+
+            {/* UUID & Link actions */}
+            <div className="hero-uuid-row">
+              <span className="hero-uuid-label">UUID:</span>
+              <code className="hero-uuid-text">{summary.session_id}</code>
+              <button onClick={copyUUID} className="btn-copy-id" title="Copy full session UUID">
+                {copiedUUID ? <Check size={11} className="text-success" /> : <Copy size={11} />}
+                <span>{copiedUUID ? 'Copied' : 'Copy'}</span>
+              </button>
+              <button onClick={copyShareLink} className="btn-copy-id" title="Copy deep link to this session">
+                {copiedLink ? <Check size={11} className="text-success" /> : <Share2 size={11} />}
+                <span>{copiedLink ? 'Link Copied' : 'Share'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Time & CWD right column */}
+          <div className="hero-meta-right">
+            <div>
+              Started: <b>{formatDateTime(summary.start_time)}</b>
+              <span className="text-muted"> ({formatRelativeTime(summary.start_time)})</span>
+            </div>
+            {summary.cwd && (
+              <div className="hero-cwd-line" title={summary.cwd}>
+                <Folder size={12} className="text-accent" />
+                <span>{collapseHome(summary.cwd)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Sub-tabs header */}
+        <div className="session-subtabs">
+          <button
+            className={`subtab-button ${currentSubTab === 'trace' ? 'active' : ''}`}
+            onClick={() => onSubTabChange('trace')}
+          >
+            <Clock size={13} />
+            <span>Execution Trace ({calls.length})</span>
+          </button>
+          <button
+            className={`subtab-button ${currentSubTab === 'metrics' ? 'active' : ''}`}
+            onClick={() => onSubTabChange('metrics')}
+          >
+            <Zap size={13} />
+            <span>Performance & Tokens</span>
+          </button>
+          <button
+            className={`subtab-button ${currentSubTab === 'files' ? 'active' : ''}`}
+            onClick={() => onSubTabChange('files')}
+          >
+            <FileCode size={13} />
+            <span>Touched Files & Safety ({files.length})</span>
+          </button>
+          <button
+            className={`subtab-button ${currentSubTab === 'security' ? 'active' : ''}`}
+            onClick={() => onSubTabChange('security')}
+          >
+            <KeyRound size={13} />
+            <span>Secret Variables ({credential_accesses.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Subtab 1: Execution Trace */}
+      {currentSubTab === 'trace' && <TraceList calls={calls} />}
+
+      {/* Subtab 2: Performance & Tokens */}
+      {currentSubTab === 'metrics' && (
+        <div className="metrics-subtab-container">
+          <div className="metrics-cards-grid">
+            {/* Tokens card */}
+            <div className="metric-box">
+              <div className="metric-box-label">
+                <span className="flex-center-gap">
+                  <Cpu size={13} className="text-accent" /> Token Consumption
+                </span>
+                {summary.tokens_estimated ? (
+                  <span className="badge-subtle">~Estimated</span>
+                ) : (
+                  <span className="badge-subtle text-success">API Measured</span>
+                )}
+              </div>
+              <div className="metric-box-val">{formatTokens(summary.total_tokens)}</div>
+              <div className="metric-box-sub">
+                Prompt: {formatTokens(summary.input_tokens)} • Completion: {formatTokens(summary.output_tokens)}
+              </div>
+            </div>
+
+            {/* Cost card */}
+            <div className="metric-box">
+              <div className="metric-box-label flex-center-gap">
+                <Coins size={13} className="text-warning" /> Estimated API Cost
+              </div>
+              <div className="metric-box-val text-warning">{formatCost(summary.estimated_cost)}</div>
+              <div className="metric-box-sub">
+                Blended agent pricing model ({summary.agent})
+              </div>
+            </div>
+
+            {/* Duration card */}
+            <div className="metric-box">
+              <div className="metric-box-label flex-center-gap">
+                <Clock size={13} /> Duration Breakdown
+              </div>
+              <div className="metric-box-val">{formatDuration(summary.wall_duration_ms)}</div>
+              <div className="metric-box-sub">
+                Active tool execution: {formatDuration(summary.active_duration_ms)}
+              </div>
+            </div>
+
+            {/* Success card */}
+            <div className="metric-box">
+              <div className="metric-box-label flex-center-gap">
+                <CheckCircle2 size={13} className="text-success" /> Reliability
+              </div>
+              <div
+                className="metric-box-val"
+                style={{ color: summary.failed_calls > 0 ? 'var(--danger)' : 'var(--success)' }}
+              >
+                {(summary.success_rate ?? 0).toFixed(1)}%
+              </div>
+              <div className="metric-box-sub">
+                {summary.failed_calls > 0
+                  ? `${summary.failed_calls} failures out of ${summary.completed_calls} calls`
+                  : 'All tool operations succeeded'}
+              </div>
+            </div>
+          </div>
+
+          {/* Model-Wise Telemetry Analysis */}
+          {models.length > 0 && (
+            <div className="model-breakdown-panel">
+              <div className="panel-title">
+                <Cpu size={14} className="text-accent" />
+                <span>Session Model-Wise Analysis ({models.length} {models.length === 1 ? 'model' : 'models'})</span>
+              </div>
+
+              <div className="model-grid">
+                {models.map((m) => (
+                  <div key={m.model} className="model-metric-card">
+                    <div className="model-metric-top">
+                      <div className="model-name-group">
+                        <span className="model-clean-name">{formatModelName(m.model)}</span>
+                        <span className="model-raw-tag">{m.model}</span>
+                      </div>
+                      <span className="model-calls-badge">
+                        <b>{m.total_calls}</b> calls ({(m.call_percentage ?? 0).toFixed(1)}%)
+                      </span>
+                    </div>
+
+                    <div className="bar-track">
+                      <div
+                        className="bar-fill"
+                        style={{ width: `${Math.max(4, m.call_percentage)}%`, background: '#818cf8' }}
+                      />
+                    </div>
+
+                    <div className="model-metric-stats">
+                      <div>
+                        <span className="text-muted text-xs">Tokens: </span>
+                        <b>{formatTokens(m.total_tokens)}</b>
+                        <span className="text-dim text-xs"> (in: {formatTokens(m.input_tokens)} • out: {formatTokens(m.output_tokens)})</span>
+                      </div>
+                      <div className="model-cost-val">
+                        {formatCost(m.estimated_cost)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tool Distribution */}
+          <div className="tool-breakdown-panel">
+            <div className="panel-title">
+              <Zap size={14} className="text-accent" />
+              <span>Tool Usage & Token Distribution</span>
+            </div>
+
+            <div className="tool-grid">
+              {tools.map((t) => {
+                const total = summary.total_calls || 1;
+                const pct = Math.round((t.count / total) * 100);
+                return (
+                  <div key={t.tool} className="tool-metric-card">
+                    <div className="tool-metric-top">
+                      <span className="tool-card-name">{t.tool}</span>
+                      <span className="tool-card-count">
+                        <b>{t.count}</b> calls ({pct}%)
+                      </span>
+                    </div>
+
+                    <div className="bar-track">
+                      <div className="bar-fill" style={{ width: `${pct}%`, background: '#38bdf8' }} />
+                    </div>
+
+                    <div className="tool-metric-bottom">
+                      <span>~{formatTokens(t.total_tokens)}</span>
+                      {t.failures > 0 ? (
+                        <span className="text-danger">{t.failures} fail</span>
+                      ) : (
+                        <span className="text-success">0 fail</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtab 3: Touched Files & Safety */}
+      {currentSubTab === 'files' && (
+        <div className="files-subtab-container">
+          {risks.length > 0 && (
+            <div className="security-anomalies-card">
+              <div className="anomalies-header">
+                <AlertTriangle size={15} className="text-danger" />
+                <span>Flagged Security Anomalies ({risks.length})</span>
+              </div>
+              <div className="anomalies-list">
+                {risks.map((r, i) => (
+                  <div key={i} className="anomaly-item">
+                    {r}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="touched-files-card">
+            <div className="panel-title">
+              <FileCode size={15} className="text-accent" />
+              <span>Workspace Files Touched ({files.length})</span>
+            </div>
+
+            {files.length === 0 ? (
+              <div className="empty-files-text">
+                No file modifications or reads explicitly parsed from tool operations in this session.
+              </div>
+            ) : (
+              <div className="files-tags-grid">
+                {files.map((f) => (
+                  <span key={f} className="file-tag" title={f}>
+                    {collapseHome(f)}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {currentSubTab === 'security' && (
+        <div className="credential-access-container">
+          {/* Header intro banner */}
+          <div className="credential-access-intro">
+            <KeyRound size={20} className="credential-intro-icon" />
+            <div>
+              <strong>Secret Variables & Credentials</strong>
+              <p>
+                Tracks secret variables, API keys, tokens, and authorization credentials accessed during tool executions. Values are safely redacted with Chakshu semantic tags.
+              </p>
+            </div>
+          </div>
+
+          {/* Quick Metrics Bar */}
+          <div className="secrets-summary-grid">
+            <div className="secrets-summary-card">
+              <div className="secrets-summary-label">
+                <KeyRound size={12} className="text-accent" /> Distinct Secrets
+              </div>
+              <div className="secrets-summary-val">{distinctVariables.length}</div>
+              <div className="secrets-summary-sub">
+                {distinctVariables.length === 0 ? 'No secret variables detected' : distinctVariables.join(', ')}
+              </div>
+            </div>
+
+            <div className="secrets-summary-card">
+              <div className="secrets-summary-label">
+                <Layers size={12} className="text-warning" /> Total Secret Accesses
+              </div>
+              <div className="secrets-summary-val">{credential_accesses.length}</div>
+              <div className="secrets-summary-sub">Across all tool executions in session</div>
+            </div>
+
+            <div className="secrets-summary-card">
+              <div className="secrets-summary-label">
+                <Terminal size={12} className="text-accent" /> Accessing Tools
+              </div>
+              <div className="secrets-summary-val">{toolSecretsMap.length}</div>
+              <div className="secrets-summary-sub">
+                {toolSecretsMap.length === 0 ? 'No tools accessed secrets' : toolSecretsMap.map(t => t.tool).join(', ')}
+              </div>
+            </div>
+
+            <div className="secrets-summary-card">
+              <div className="secrets-summary-label">
+                <ShieldCheck size={12} className="text-success" /> Redaction Status
+              </div>
+              <div className="secrets-summary-val text-success">100% Protected</div>
+              <div className="secrets-summary-sub">All sensitive credentials masked</div>
+            </div>
+          </div>
+
+          {credential_accesses.length === 0 ? (
+            <div className="credential-empty-state">
+              <ShieldCheck size={28} className="text-success" />
+              <div>
+                <strong>No Secret Variables Accessed</strong>
+                <p>During this session's execution, no tools accessed secret variables, API keys, or credentials.</p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Section 1: Tool to Secret Variables Mapping */}
+              <div className="secrets-section">
+                <div className="secrets-section-title">
+                  <Terminal size={14} className="text-accent" />
+                  <span>Tool to Secret Variables Mapping ({toolSecretsMap.length})</span>
+                </div>
+                <div className="tool-secrets-grid">
+                  {toolSecretsMap.map(({ tool, variables, types, accesses }) => (
+                    <div className="tool-secrets-card" key={tool}>
+                      <div className="tool-secrets-header">
+                        <div className="tool-badge-wrap">
+                          <Terminal size={14} className="text-accent" />
+                          <code className="tool-name-code">{tool}</code>
+                        </div>
+                        <span className="badge badge-subtle">{accesses.length} {accesses.length === 1 ? 'access' : 'accesses'}</span>
+                      </div>
+
+                      <div className="tool-secrets-body">
+                        <div className="tool-meta-row">
+                          <span className="tool-meta-label">Secrets Accessed by {tool}:</span>
+                          <div className="tool-vars-list">
+                            {Array.from(variables).map(v => (
+                              <span className="secret-var-pill" key={v}>
+                                <KeyRound size={11} /> {v}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="tool-meta-row">
+                          <span className="tool-meta-label">Access Methods:</span>
+                          <div className="tool-types-list">
+                            {Array.from(types).map(t => (
+                              <span className="secret-type-tag" key={t}>{t}</span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section 2: List of Variables with Values */}
+              <div className="secrets-section">
+                <div className="secrets-section-title">
+                  <KeyRound size={14} className="text-accent" />
+                  <span>Secret Variables Inventory ({credential_accesses.length})</span>
+                </div>
+
+                <div className="secrets-table-wrap">
+                  <table className="secrets-table">
+                    <thead>
+                      <tr>
+                        <th>Secret Variable</th>
+                        <th>Accessing Tool</th>
+                        <th>Access Method</th>
+                        <th>Redacted Value</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {credential_accesses.map((access, index) => (
+                        <tr className="secrets-row" key={`${access.timestamp}-${access.tool}-${index}`}>
+                          <td>
+                            <span className="secret-var-pill">
+                              <KeyRound size={11} />
+                              <strong>{access.variable || 'SECRET_VAR'}</strong>
+                            </span>
+                          </td>
+                          <td>
+                            <code className="secret-tool-code">{access.tool}</code>
+                          </td>
+                          <td>
+                            <span className="secret-type-tag">{access.access_type || access.type || 'Secret'}</span>
+                          </td>
+                          <td>
+                            {renderSemanticValue(access.redacted_value)}
+                          </td>
+                          <td className="text-muted text-xs">
+                            {formatDateTime(access.timestamp)}
+                          </td>
+                          <td>
+                            <span className={`badge ${access.status === 'failed' ? 'badge-fail' : 'badge-ok'}`}>
+                              {access.status || 'success'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

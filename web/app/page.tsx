@@ -1,0 +1,560 @@
+'use client';
+
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import {
+  Summary,
+  UICall,
+  SessionSummary,
+  SessionDetail as SessionDetailType,
+  UIMeta,
+} from '../lib/types';
+import {
+  fetchCalls,
+  fetchStats,
+  fetchSessions,
+  fetchSessionDetail,
+  fetchAudit,
+  fetchMeta,
+  triggerRefresh,
+} from '../lib/api';
+import {
+  parseHash,
+  navigateTo,
+  MainView,
+  SessionSubTab,
+  RouteState,
+} from '../lib/router';
+import { Header } from '../components/Header';
+import { MetricsBar, MetricKey } from '../components/MetricsBar';
+import { MetricsDrilldown } from '../components/MetricsDrilldown';
+import { SessionList } from '../components/SessionList';
+import { SessionDetail } from '../components/SessionDetail';
+import { CallsTable } from '../components/CallsTable';
+import { AuditView } from '../components/AuditView';
+import { CallModal } from '../components/CallModal';
+
+export default function DashboardPage() {
+  // Routing State
+  const [currentView, setCurrentView] = useState<MainView>('sessions');
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [sessionSubTab, setSessionSubTab] = useState<SessionSubTab>('trace');
+
+  // Core Data State
+  const [meta, setMeta] = useState<UIMeta | null>(null);
+  const [globalStats, setGlobalStats] = useState<Summary | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionDetail, setSessionDetail] = useState<SessionDetailType | null>(null);
+  const [auditCalls, setAuditCalls] = useState<UICall[]>([]);
+
+  // Calls View State
+  const [calls, setCalls] = useState<UICall[]>([]);
+  const [callsTotal, setCallsTotal] = useState<number>(0);
+  const [callsLoading, setCallsLoading] = useState<boolean>(false);
+  const [callsSearch, setCallsSearch] = useState<string>('');
+  const [callsAgentFilter, setCallsAgentFilter] = useState<string>('');
+  const [callsModelFilter, setCallsModelFilter] = useState<string>('');
+  const [callsStatusFilter, setCallsStatusFilter] = useState<string>('');
+  const [callsKindFilter, setCallsKindFilter] = useState<string>('');
+  const [callsIncludeMessages, setCallsIncludeMessages] = useState<boolean>(false);
+  const [callsPageSize, setCallsPageSize] = useState<number>(50);
+  const [callsPageIndex, setCallsPageIndex] = useState<number>(0);
+  const [callsOrder, setCallsOrder] = useState<'asc' | 'desc'>('desc');
+
+  // Sessions View Filter State
+  const [sessionSearch, setSessionSearch] = useState<string>('');
+  const [sessionStatusFilter, setSessionStatusFilter] = useState<'all' | 'active' | 'failed' | 'risk'>('all');
+
+  // Interactive UI State
+  const [selectedCall, setSelectedCall] = useState<UICall | null>(null);
+  const [isLive, setIsLive] = useState<boolean>(true);
+  const [connectionError, setConnectionError] = useState<boolean>(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [justRefreshed, setJustRefreshed] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [activeMetric, setActiveMetric] = useState<MetricKey | null>(null);
+  const [metricsScopeMode, setMetricsScopeMode] = useState<'all' | 'session'>('session');
+
+  // Refs to avoid stale closures in polling intervals
+  const selectedSessionIdRef = useRef<string | null>(null);
+  selectedSessionIdRef.current = selectedSessionId;
+  const currentViewRef = useRef<MainView>(currentView);
+  currentViewRef.current = currentView;
+
+  // Initialize theme from localStorage or OS preference
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const savedTheme = localStorage.getItem('chakshu-theme') as 'dark' | 'light' | null;
+      if (savedTheme) {
+        setTheme(savedTheme);
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      } else {
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const initial = prefersDark ? 'dark' : 'light';
+        setTheme(initial);
+        document.documentElement.setAttribute('data-theme', initial);
+      }
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('chakshu-theme', nextTheme);
+      document.documentElement.setAttribute('data-theme', nextTheme);
+    }
+  };
+
+  // Synchronize route from hash
+  const syncFromHash = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const route = parseHash(window.location.hash);
+    setCurrentView(route.view);
+    if (route.sessionId !== undefined) {
+      setSelectedSessionId(route.sessionId);
+    }
+    if (route.subtab) {
+      setSessionSubTab(route.subtab);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncFromHash();
+    const handleHashChange = () => syncFromHash();
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [syncFromHash]);
+
+  // Navigate handler that updates hash
+  const handleNavigateView = (view: MainView) => {
+    setCurrentView(view);
+    if (view === 'sessions') {
+      navigateTo({ view: 'sessions', sessionId: selectedSessionId || undefined, subtab: sessionSubTab });
+    } else {
+      navigateTo({ view });
+    }
+  };
+
+  const handleSelectSession = (id: string) => {
+    setSelectedSessionId(id);
+    navigateTo({ view: 'sessions', sessionId: id, subtab: sessionSubTab });
+  };
+
+  const handleSubTabChange = (subtab: SessionSubTab) => {
+    setSessionSubTab(subtab);
+    if (selectedSessionId) {
+      navigateTo({ view: 'sessions', sessionId: selectedSessionId, subtab });
+    }
+  };
+
+  const handleJumpToSession = (sessionId: string) => {
+    setSelectedSessionId(sessionId);
+    setCurrentView('sessions');
+    navigateTo({ view: 'sessions', sessionId, subtab: 'trace' });
+  };
+
+  // Data fetching functions
+  const loadGlobalOverview = async () => {
+    try {
+      const [fetchedMeta, fetchedStats, fetchedSessions] = await Promise.all([
+        fetchMeta().catch(() => null),
+        fetchStats().catch(() => null),
+        fetchSessions().catch(() => []),
+      ]);
+
+      if (fetchedMeta) setMeta(fetchedMeta);
+      if (fetchedStats) setGlobalStats(fetchedStats);
+      if (fetchedSessions) {
+        setSessions(fetchedSessions);
+
+        // If no session is selected yet, default to first available session
+        if (!selectedSessionIdRef.current && fetchedSessions.length > 0) {
+          const firstId = fetchedSessions[0].session_id;
+          setSelectedSessionId(firstId);
+          // Update URL without push history
+          navigateTo({ view: 'sessions', sessionId: firstId, subtab: 'trace' }, true);
+        }
+      }
+
+      setConnectionError(false);
+      setLastUpdated(new Date());
+    } catch (err) {
+      console.error('Failed to load global overview:', err);
+      setConnectionError(true);
+    }
+  };
+
+  const loadSessionDetail = async (id: string) => {
+    try {
+      const detail = await fetchSessionDetail(id);
+      if (detail && selectedSessionIdRef.current === id) {
+        setSessionDetail({
+          ...detail,
+          files: detail.files || [],
+          risks: detail.risks || [],
+          tools: detail.tools || [],
+          calls: detail.calls || [],
+        });
+      }
+    } catch (err) {
+      console.error('Failed to load session detail for', id, err);
+    }
+  };
+
+  const loadCallsList = async () => {
+    setCallsLoading(true);
+    try {
+      const res = await fetchCalls({
+        limit: callsPageSize,
+        offset: callsPageIndex * callsPageSize,
+        q: callsSearch || undefined,
+        agent: callsAgentFilter || undefined,
+        model: callsModelFilter || undefined,
+        status: callsStatusFilter || undefined,
+        kind: callsKindFilter || undefined,
+        messages: callsIncludeMessages,
+        order: callsOrder,
+      });
+      setCalls(res.calls || []);
+      setCallsTotal(res.total || 0);
+      setConnectionError(false);
+    } catch (err) {
+      console.error('Failed to load calls table:', err);
+      setConnectionError(true);
+    } finally {
+      setCallsLoading(false);
+    }
+  };
+
+  const loadAuditList = async () => {
+    try {
+      const audit = await fetchAudit();
+      setAuditCalls(audit || []);
+    } catch (err) {
+      console.error('Failed to load audit:', err);
+    }
+  };
+
+  // Refresh current view data
+  const refreshAll = useCallback(() => {
+    loadGlobalOverview();
+    if (selectedSessionIdRef.current) {
+      loadSessionDetail(selectedSessionIdRef.current);
+    }
+    if (currentViewRef.current === 'calls') {
+      loadCallsList();
+    } else if (currentViewRef.current === 'audit') {
+      loadAuditList();
+    }
+  }, [
+    callsPageSize,
+    callsPageIndex,
+    callsOrder,
+    callsSearch,
+    callsAgentFilter,
+    callsModelFilter,
+    callsStatusFilter,
+    callsKindFilter,
+    callsIncludeMessages,
+  ]);
+
+  // Tactile manual refresh with immediate disk scan & loading feedback
+  const handleManualRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setJustRefreshed(false);
+
+    const startTime = Date.now();
+    try {
+      await triggerRefresh();
+      const promises: Promise<any>[] = [loadGlobalOverview()];
+      if (selectedSessionIdRef.current) {
+        promises.push(loadSessionDetail(selectedSessionIdRef.current));
+      }
+      if (currentViewRef.current === 'calls') {
+        promises.push(loadCallsList());
+      } else if (currentViewRef.current === 'audit') {
+        promises.push(loadAuditList());
+      }
+      await Promise.all(promises);
+    } catch (err) {
+      console.error('Manual refresh error:', err);
+    } finally {
+      const elapsed = Date.now() - startTime;
+      const minSpin = 450;
+      if (elapsed < minSpin) {
+        await new Promise((r) => setTimeout(r, minSpin - elapsed));
+      }
+      setIsRefreshing(false);
+      setJustRefreshed(true);
+      setTimeout(() => setJustRefreshed(false), 1200);
+    }
+  };
+
+  // Initial load
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  // React to selected session change
+  useEffect(() => {
+    if (selectedSessionId) {
+      loadSessionDetail(selectedSessionId);
+    }
+  }, [selectedSessionId]);
+
+  // React to calls view filter changes
+  useEffect(() => {
+    if (currentView === 'calls') {
+      loadCallsList();
+    }
+  }, [
+    currentView,
+    callsPageIndex,
+    callsPageSize,
+    callsOrder,
+    callsSearch,
+    callsAgentFilter,
+    callsModelFilter,
+    callsStatusFilter,
+    callsKindFilter,
+    callsIncludeMessages,
+  ]);
+
+  // React to audit tab switch
+  useEffect(() => {
+    if (currentView === 'audit') {
+      loadAuditList();
+    }
+  }, [currentView]);
+
+  // Polling loop with pause-on-blur
+  useEffect(() => {
+    if (!isLive) return;
+
+    let timer: NodeJS.Timeout | null = null;
+
+    const tick = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAll();
+      }
+    };
+
+    timer = setInterval(tick, 2000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAll();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (timer) clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isLive, refreshAll]);
+
+  // Export JSON functionality
+  const handleExport = () => {
+    let data: any = null;
+    let filename = `chakshu-${currentView}-${new Date().toISOString().slice(0, 10)}.json`;
+
+    if (currentView === 'sessions' && sessionDetail) {
+      data = sessionDetail;
+      filename = `chakshu-session-${sessionDetail.summary.short_session_id}-${new Date().toISOString().slice(0, 10)}.json`;
+    } else if (currentView === 'audit') {
+      data = auditCalls;
+    } else {
+      data = calls;
+    }
+
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Find active session object for MetricsBar
+  const currentSessionSummary =
+    sessions.find((s) => s.session_id === selectedSessionId) ||
+    sessionDetail?.summary ||
+    null;
+
+  return (
+    <main className="app-main-layout">
+      {/* 1. Global Header */}
+      <Header
+        currentView={currentView}
+        onNavigate={handleNavigateView}
+        isLive={isLive}
+        onToggleLive={() => setIsLive(!isLive)}
+        onRefresh={handleManualRefresh}
+        isRefreshing={isRefreshing}
+        justRefreshed={justRefreshed}
+        onExport={handleExport}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        meta={meta}
+        connectionError={connectionError}
+        lastUpdated={lastUpdated}
+        selectedSessionId={selectedSessionId}
+        onClearSessionScope={() => {
+          setSelectedSessionId(null);
+          setMetricsScopeMode('all');
+        }}
+      />
+
+      {/* 2. Main Dynamic Content View */}
+      {currentView === 'sessions' && (
+        <div className="session-layout">
+          {/* Left Column: Session List */}
+          <SessionList
+            sessions={sessions}
+            selectedSessionId={selectedSessionId}
+            onSelectSession={handleSelectSession}
+            statusFilter={sessionStatusFilter}
+            onStatusFilterChange={setSessionStatusFilter}
+            search={sessionSearch}
+            onSearchChange={setSessionSearch}
+          />
+
+          {/* Right Column: Metrics + Drilldown + Session Detail & Traces */}
+          <div className="session-main-pane">
+            <MetricsBar
+              stats={globalStats}
+              activeSession={currentSessionSummary}
+              scopeMode={metricsScopeMode}
+              onScopeModeChange={setMetricsScopeMode}
+              totalSessionsCount={sessions.length}
+              onClearSessionScope={() => {
+                setSelectedSessionId(null);
+                setMetricsScopeMode('all');
+              }}
+              activeMetric={activeMetric}
+              onMetricSelect={(metric) => setActiveMetric((current) => current === metric ? null : metric)}
+            />
+
+            {activeMetric && (
+              <MetricsDrilldown
+                metric={activeMetric}
+                stats={globalStats}
+                detail={sessionDetail}
+                isScoped={metricsScopeMode === 'session' && !!currentSessionSummary}
+                activeSession={currentSessionSummary}
+                totalSessionsCount={sessions.length}
+                onClose={() => setActiveMetric(null)}
+              />
+            )}
+
+            <SessionDetail
+              detail={sessionDetail}
+              currentSubTab={sessionSubTab}
+              onSubTabChange={handleSubTabChange}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* For Calls view, show full-width MetricsBar at the top */}
+      {currentView === 'calls' && (
+        <>
+          <MetricsBar
+            stats={globalStats}
+            activeSession={currentSessionSummary}
+            scopeMode="all"
+            totalSessionsCount={sessions.length}
+            activeMetric={activeMetric}
+            onMetricSelect={(metric) => setActiveMetric((current) => current === metric ? null : metric)}
+          />
+
+          {activeMetric && (
+            <MetricsDrilldown
+              metric={activeMetric}
+              stats={globalStats}
+              detail={null}
+              isScoped={false}
+              activeSession={null}
+              totalSessionsCount={sessions.length}
+              onClose={() => setActiveMetric(null)}
+            />
+          )}
+        </>
+      )}
+
+      {currentView === 'calls' && (
+        <CallsTable
+          calls={calls}
+          total={callsTotal}
+          loading={callsLoading}
+          order={callsOrder}
+          onOrderChange={(newOrder) => {
+            setCallsOrder(newOrder);
+            setCallsPageIndex(0);
+          }}
+          search={callsSearch}
+          onSearchChange={(q) => {
+            setCallsSearch(q);
+            setCallsPageIndex(0);
+          }}
+          agentFilter={callsAgentFilter}
+          onAgentFilterChange={(agent) => {
+            setCallsAgentFilter(agent);
+            setCallsPageIndex(0);
+          }}
+          modelFilter={callsModelFilter}
+          onModelFilterChange={(model) => {
+            setCallsModelFilter(model);
+            setCallsPageIndex(0);
+          }}
+          statusFilter={callsStatusFilter}
+          onStatusFilterChange={(status) => {
+            setCallsStatusFilter(status);
+            setCallsPageIndex(0);
+          }}
+          kindFilter={callsKindFilter}
+          onKindFilterChange={(kind) => {
+            setCallsKindFilter(kind);
+            setCallsPageIndex(0);
+          }}
+          includeMessages={callsIncludeMessages}
+          onToggleIncludeMessages={(inc) => {
+            setCallsIncludeMessages(inc);
+            setCallsPageIndex(0);
+          }}
+          pageSize={callsPageSize}
+          pageIndex={callsPageIndex}
+          onPageChange={setCallsPageIndex}
+          onPageSizeChange={(size) => {
+            setCallsPageSize(size);
+            setCallsPageIndex(0);
+          }}
+          onSelectCall={setSelectedCall}
+          onNavigateToSession={handleJumpToSession}
+          stats={globalStats}
+        />
+      )}
+
+      {currentView === 'audit' && (
+        <AuditView
+          auditCalls={auditCalls}
+          stats={globalStats}
+          onSelectCall={setSelectedCall}
+          onNavigateToSession={handleJumpToSession}
+        />
+      )}
+
+      {/* 4. Inspect Call Detail Modal */}
+      <CallModal
+        call={selectedCall}
+        onClose={() => setSelectedCall(null)}
+        onNavigateToSession={handleJumpToSession}
+      />
+    </main>
+  );
+}
