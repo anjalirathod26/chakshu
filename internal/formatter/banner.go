@@ -14,13 +14,22 @@ const (
 	ansiReset = "\033[0m"
 )
 
-// Geometric eagle emblem and modern slant typography
+// Geometric eagle emblem rasterized directly from chakshu.svg and modern slant typography
 const (
-	eagleEmblem = `             ▄▄         ▄▄
-           ▄████▄ ▄█▄ ▄████▄
-          ▀█████████████████▀
-            ▀███  ▀█▀  ███▀
-              ▀         ▀`
+	eagleEmblem = `                              ▄▄ ▀
+                     ▄ ▄▄▄▄▀▀▀
+                  ▄█▀   ▀      ▄▄▄▄██▄▄
+               ▄█▀      ▄▄██▀▀▀▀▀     ▀▀
+             ▄█▀    ▄▄█▀▀▄▄     ▄
+           ▄█▄   ▄▀▀▀▄▄▄██▀ ▄▄▄█
+         ▄▀▀▄ ▀       ▀██▄▄██▀▀     ▀█
+       ▄█▀     ▄▄▄▄    ▀▀▀       ▄▄   █▄
+       █   ▄██▀▀▄▄▄▄▄▄▄       ▄▄▄▄ ▀▄  █
+       █ ▄▀▀          ▀▀██▄ ▄    ▀▀▀██▄
+       ▀█▀             ▄  ▀██▄       ▀█▄
+                       ██   ▀█▄        ▀
+                       █▀     █
+                      ▄▀`
 
 	wordmark = `   ______              __           __          
   / ____/ /_  ____ _  / /__ _____  / /_  __  __ 
