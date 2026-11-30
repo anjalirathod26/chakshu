@@ -47,7 +47,21 @@ export const MemoryDetailView: React.FC<MemoryDetailViewProps> = ({
     );
   }
 
-  const { context_report, trajectory = [], composition, bloat_hotspots = [], persistent_rules = [] } = memory;
+  const context_report = memory.context_report;
+  const trajectory = memory.trajectory || [];
+  const bloat_hotspots = memory.bloat_hotspots || [];
+  const persistent_rules = memory.persistent_rules || [];
+  const composition = memory.composition || {
+    tool_output_tokens: 0,
+    tool_output_percent: 0,
+    rules_system_tokens: 0,
+    rules_system_percent: 0,
+    user_prompt_tokens: 0,
+    user_prompt_percent: 0,
+    agent_output_tokens: 0,
+    agent_output_percent: 0,
+    total_tokens: 0,
+  };
 
   const saturation = context_report.utilization_percent || 0;
   const isCritical = context_report.status === 'critical' || saturation >= 75;
@@ -59,7 +73,7 @@ export const MemoryDetailView: React.FC<MemoryDetailViewProps> = ({
   // Calculate maximum trajectory tokens for sparkline height normalization
   const maxTrajectory = Math.max(
     context_report.context_capacity_tokens || 100000,
-    ...trajectory.map((t) => t.cumulative_tokens || 0)
+    ...(trajectory.length > 0 ? trajectory.map((t) => t.cumulative_tokens || 0) : [0])
   );
 
   return (
@@ -447,7 +461,7 @@ export const MemoryDetailView: React.FC<MemoryDetailViewProps> = ({
                       </td>
                       <td style={{ padding: '10px 12px' }}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                          {rule.rule_categories.map((c, idx) => (
+                          {(rule.rule_categories || []).map((c, idx) => (
                             <span key={idx} style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--bg-secondary)', color: 'var(--text-muted)' }}>
                               {c}
                             </span>

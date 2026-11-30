@@ -24,7 +24,7 @@ var targetAgentMap = map[string]string{
 // DiscoverMemoryBank discovers all persistent memory and rules files in the given workspace
 // and optional user home directory.
 func DiscoverMemoryBank(workspaceDir, homeDir string) ([]MemoryBankItem, error) {
-	var items []MemoryBankItem
+	items := []MemoryBankItem{}
 	seenPaths := make(map[string]bool)
 
 	// 1. Scan workspace if provided
@@ -159,6 +159,13 @@ func parseMemoryFile(path, scope string) (MemoryBankItem, error) {
 	hasher.Write([]byte(path))
 	id := hex.EncodeToString(hasher.Sum(nil))[:12]
 
+	if categories == nil {
+		categories = []string{}
+	}
+	if findings == nil {
+		findings = []string{}
+	}
+
 	return MemoryBankItem{
 		ID:                  id,
 		Name:                filepath.Base(path),
@@ -204,7 +211,7 @@ func extractCategories(content string) []string {
 		catSet["General Instructions"] = true
 	}
 
-	var res []string
+	res := []string{}
 	for c := range catSet {
 		res = append(res, c)
 	}

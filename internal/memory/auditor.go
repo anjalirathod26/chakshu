@@ -14,6 +14,7 @@ var (
 // AuditMemoryContent inspects the raw text of a persistent memory or rule file for security risks.
 func AuditMemoryContent(content, filename string) (status string, findings []string) {
 	status = "verified"
+	findings = []string{}
 
 	if memoryInjectionRegex.MatchString(content) {
 		status = "flagged"
@@ -35,7 +36,7 @@ func AuditMemoryContent(content, filename string) (status string, findings []str
 
 // AuditCrossMemoryConflicts checks for contradictory instructions or tool declarations across memory files.
 func AuditCrossMemoryConflicts(items []MemoryBankItem) []string {
-	var conflicts []string
+	conflicts := []string{}
 	if len(items) < 2 {
 		return conflicts
 	}

@@ -67,7 +67,7 @@ func AnalyzeSessionContext(calls []event.ToolCall, persistentRuleTokens int) (
 			Status:                "optimal",
 			TurnsToExhaustion:     -1,
 			EstimatedTokens:       true,
-		}, nil, MemoryComposition{}, nil
+		}, []MemoryTrajectoryPoint{}, MemoryComposition{}, []MemoryTrajectoryPoint{}
 	}
 
 	// Sort calls chronologically
@@ -95,8 +95,8 @@ func AnalyzeSessionContext(calls []event.ToolCall, persistentRuleTokens int) (
 
 	capacity := GetModelContextLimit(primaryModel, agent)
 
-	var trajectory []MemoryTrajectoryPoint
-	var bloatHotspots []MemoryTrajectoryPoint
+	trajectory := []MemoryTrajectoryPoint{}
+	bloatHotspots := []MemoryTrajectoryPoint{}
 
 	totalTurnTokens := 0
 	currentCumulative := persistentRuleTokens

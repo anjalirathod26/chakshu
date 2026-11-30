@@ -258,7 +258,7 @@ export interface MemoryBankItem {
   line_count: number;
   token_tax_per_100_turns: number;
   last_modified: string;
-  rule_categories: string[];
+  rule_categories?: string[];
   audit_status: 'verified' | 'flagged' | string;
   audit_findings?: string[];
 }
@@ -266,10 +266,10 @@ export interface MemoryBankItem {
 export interface SessionMemoryDetail {
   session_id: string;
   context_report: ContextSaturationReport;
-  trajectory: MemoryTrajectoryPoint[];
-  composition: MemoryComposition;
-  bloat_hotspots: MemoryTrajectoryPoint[];
-  persistent_rules: MemoryBankItem[];
+  trajectory?: MemoryTrajectoryPoint[];
+  composition?: MemoryComposition;
+  bloat_hotspots?: MemoryTrajectoryPoint[];
+  persistent_rules?: MemoryBankItem[];
   total_rule_tokens: number;
   total_rule_tax_usd: number;
 }

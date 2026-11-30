@@ -417,8 +417,17 @@ func Handler(st *store.Store) http.Handler {
 		cwd, _ := os.Getwd()
 		home, _ := os.UserHomeDir()
 		bank, _ := memory.DiscoverMemoryBank(cwd, home)
+		if bank == nil {
+			bank = []memory.MemoryBankItem{}
+		}
 		totalRuleTokens, ruleTax := memory.CalculateMemoryTax(bank, detail.Summary.Agent)
 		rep, traj, comp, hotspots := memory.AnalyzeSessionContext(calls, totalRuleTokens)
+		if traj == nil {
+			traj = []memory.MemoryTrajectoryPoint{}
+		}
+		if hotspots == nil {
+			hotspots = []memory.MemoryTrajectoryPoint{}
+		}
 		memDetail := &memory.SessionMemoryDetail{
 			SessionID:       queryID,
 			ContextReport:   rep,
@@ -460,7 +469,16 @@ func Handler(st *store.Store) http.Handler {
 					}
 				}
 			}
+			if bank == nil {
+				bank = []memory.MemoryBankItem{}
+			}
 			rep, traj, comp, hotspots := memory.AnalyzeSessionContext(calls, totalTokens)
+			if traj == nil {
+				traj = []memory.MemoryTrajectoryPoint{}
+			}
+			if hotspots == nil {
+				hotspots = []memory.MemoryTrajectoryPoint{}
+			}
 			writeJSON(w, memory.SessionMemoryDetail{
 				SessionID:       sid,
 				ContextReport:   rep,
@@ -472,6 +490,10 @@ func Handler(st *store.Store) http.Handler {
 				TotalRuleTaxUSD: costTax,
 			})
 			return
+		}
+
+		if bank == nil {
+			bank = []memory.MemoryBankItem{}
 		}
 
 		flaggedCount := 0

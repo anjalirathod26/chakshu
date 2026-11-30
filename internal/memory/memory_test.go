@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,5 +206,34 @@ func TestAuditCrossMemoryConflicts(t *testing.T) {
 
 	if len(conflicts) == 0 {
 		t.Errorf("expected cross-memory node version conflict, got 0")
+	}
+}
+
+func TestEmptySessionContextSerialization(t *testing.T) {
+	report, trajectory, comp, hotspots := AnalyzeSessionContext([]event.ToolCall{}, 0)
+	if trajectory == nil {
+		t.Errorf("expected non-nil trajectory")
+	}
+	if hotspots == nil {
+		t.Errorf("expected non-nil hotspots")
+	}
+	detail := SessionMemoryDetail{
+		SessionID:       "empty-session",
+		ContextReport:   report,
+		Trajectory:      trajectory,
+		Composition:     comp,
+		BloatHotspots:   hotspots,
+		PersistentRules: []MemoryBankItem{},
+	}
+	b, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	raw := string(b)
+	if strings.Contains(raw, `"bloat_hotspots":null`) {
+		t.Errorf("bloat_hotspots should not serialize to null: %s", raw)
+	}
+	if strings.Contains(raw, `"trajectory":null`) {
+		t.Errorf("trajectory should not serialize to null: %s", raw)
 	}
 }
