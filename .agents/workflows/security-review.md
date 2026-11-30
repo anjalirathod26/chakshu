@@ -21,8 +21,9 @@ flowchart TD
    - Verify that all environment variable values, bearer tokens, and private keys match redaction filters (`RedactValue`).
    - Ensure secrets are replaced by categorized tokens (`[SECRET:...]`, `[AUTH:...]`) and never emitted verbatim in terminal logs or REST responses.
 
-3. **Validation with Synthetic Logs:**
+3. **Validation with Synthetic Logs & Configs:**
    - Test detection against sample attack sequences (e.g. `examples/threat-demo.jsonl`).
+   - Validate MCP server auditing against example manifests (e.g. `examples/mcp.json`).
    - Ensure false positives on legitimate developer workflows (e.g. `git status`, `go test`) are minimized.
 
 4. **Verify Emergency Controls:**

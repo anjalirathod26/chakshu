@@ -39,8 +39,8 @@ func TestCodexParseIgnoresNonToolItems(t *testing.T) {
 func TestCodexParseToolCallResult(t *testing.T) {
 	line := []byte(`{"type":"response_item","timestamp":"2026-11-29T10:20:31Z","payload":{"type":"custom_tool_call_output","call_id":"call-1","output":"done","exit_code":0}}`)
 	calls := (Codex{}).Parse(line)
-	if len(calls) != 1 || !calls[0].Completed || calls[0].Status != "success" || calls[0].ExitCode == nil || *calls[0].ExitCode != 0 || calls[0].Output != "done" {
-		t.Fatalf("Parse() = %+v, want successful result", calls)
+	if len(calls) != 1 || !calls[0].Completed || calls[0].Status != "success" || calls[0].ExitCode == nil || *calls[0].ExitCode != 0 || calls[0].Output != "done" || calls[0].Agent != "codex" {
+		t.Fatalf("Parse() = %+v, want successful result with Agent=codex", calls)
 	}
 }
 

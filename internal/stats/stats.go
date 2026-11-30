@@ -661,7 +661,7 @@ func ComputeSessionDetail(sessionID string, scalls []event.ToolCall, now time.Ti
 					scalls[i].Model = "gpt-4o"
 				case "gemini":
 					scalls[i].Model = "gemini-2.5-flash"
-				case "claudecode":
+				case "claudecode", "claude-code":
 					scalls[i].Model = "claude-3-5-sonnet"
 				}
 			}

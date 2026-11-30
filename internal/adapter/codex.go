@@ -128,7 +128,15 @@ func (c Codex) Parse(line []byte) []event.ToolCall {
 		if l.Payload.IsError || (l.Payload.ExitCode != nil && *l.Payload.ExitCode != 0) {
 			status = "failed"
 		}
-		return []event.ToolCall{{ID: id, Status: status, ExitCode: l.Payload.ExitCode, Output: l.Payload.Output, Timestamp: func() time.Time { ts, _ := time.Parse(time.RFC3339Nano, l.Timestamp); return ts }(), Completed: true}}
+		return []event.ToolCall{{
+			ID:        id,
+			Agent:     "codex",
+			Status:    status,
+			ExitCode:  l.Payload.ExitCode,
+			Output:    l.Payload.Output,
+			Timestamp: func() time.Time { ts, _ := time.Parse(time.RFC3339Nano, l.Timestamp); return ts }(),
+			Completed: true,
+		}}
 	}
 	if l.Payload.Type != "custom_tool_call" && l.Payload.Type != "function_call" {
 		return nil

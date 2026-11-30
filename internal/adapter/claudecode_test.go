@@ -44,3 +44,39 @@ func TestClaudeCodeParseModel(t *testing.T) {
 		t.Errorf("expected model 'claude-3-5-sonnet-20241022', got %q", calls[0].Model)
 	}
 }
+
+func TestClaudeCodeMatchAndSessionID(t *testing.T) {
+	ad := ClaudeCode{}
+	if !ad.Match("/home/user/.claude/projects/proj1/session-123.jsonl") {
+		t.Error("Match() rejected a valid Claude Code session transcript")
+	}
+	if ad.Match("/home/user/.codex/sessions/rollout-123.jsonl") {
+		t.Error("Match() accepted a Codex rollout file")
+	}
+	if ad.Match("/home/user/.gemini/antigravity-cli/brain/session/transcript.jsonl") {
+		t.Error("Match() accepted a Gemini transcript")
+	}
+
+	sessionID := ad.SessionID("/home/user/.claude/projects/proj1/session-123.jsonl")
+	if sessionID != "session-123" {
+		t.Errorf("SessionID() = %q, want session-123", sessionID)
+	}
+}
+
+func TestClaudeCodeParseToolResultAttributes(t *testing.T) {
+	line := []byte(`{"type":"user","sessionId":"sess-abc","timestamp":"2026-11-29T10:20:31Z","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1","content":"done","is_error":false}]}}`)
+	calls := (ClaudeCode{}).Parse(line)
+	if len(calls) != 1 {
+		t.Fatalf("Parse() returned %d calls, want 1", len(calls))
+	}
+	got := calls[0]
+	if got.Agent != "claude-code" {
+		t.Errorf("Agent = %q, want claude-code", got.Agent)
+	}
+	if got.SessionID != "sess-abc" {
+		t.Errorf("SessionID = %q, want sess-abc", got.SessionID)
+	}
+	if got.Status != "success" || !got.Completed {
+		t.Errorf("expected completed success tool call, got status=%s completed=%v", got.Status, got.Completed)
+	}
+}

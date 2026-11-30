@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"chakshu/internal/adapter"
@@ -92,6 +93,9 @@ func ingest(st *store.Store, ad adapter.Adapter, path string) error {
 				if idSource, ok := ad.(interface{ SessionID(string) string }); ok {
 					c.SessionID = idSource.SessionID(path)
 				}
+			}
+			if ad.Name() == "gemini" && c.SessionID != "" && !strings.Contains(c.ID, c.SessionID) {
+				c.ID = c.SessionID + "-" + c.ID
 			}
 			calls = append(calls, c)
 		}
