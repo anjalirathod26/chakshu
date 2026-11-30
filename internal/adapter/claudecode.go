@@ -26,8 +26,21 @@ func (ClaudeCode) Roots() []string {
 }
 
 func (ClaudeCode) Match(path string) bool {
+	clean := filepath.ToSlash(path)
+	if strings.Contains(clean, "/.codex/") || strings.Contains(clean, "/.gemini/") {
+		return false
+	}
 	name := filepath.Base(path)
 	return !strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, ".jsonl")
+}
+
+// SessionID extracts the session identifier from a Claude Code transcript path.
+func (ClaudeCode) SessionID(path string) string {
+	name := filepath.Base(path)
+	if strings.HasSuffix(name, ".jsonl") {
+		return strings.TrimSuffix(name, ".jsonl")
+	}
+	return ""
 }
 
 type ccLine struct {
@@ -113,7 +126,15 @@ func (c ClaudeCode) Parse(line []byte) []event.ToolCall {
 			if b.IsError {
 				status = "failed"
 			}
-			results = append(results, event.ToolCall{ID: b.ToolUseID, Status: status, Output: string(b.Content), Timestamp: ts, Completed: true})
+			results = append(results, event.ToolCall{
+				ID:        b.ToolUseID,
+				Agent:     c.Name(),
+				SessionID: l.SessionID,
+				Status:    status,
+				Output:    string(b.Content),
+				Timestamp: ts,
+				Completed: true,
+			})
 		}
 		if len(results) == 0 && len(texts) > 0 {
 			return c.chatMessage(l, ts, strings.Join(texts, "\n"))

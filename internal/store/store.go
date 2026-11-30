@@ -17,95 +17,12 @@ import (
 	"chakshu/internal/event"
 )
 
-const schema = `
-CREATE TABLE IF NOT EXISTS tool_calls (
-  id TEXT PRIMARY KEY, agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', session_id TEXT,
-  tool TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', input TEXT, cwd TEXT, ts TEXT, source TEXT,
-  status TEXT, exit_code INTEGER, duration_ms INTEGER, output TEXT, underlying_tool TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS offsets (path TEXT PRIMARY KEY, off INTEGER NOT NULL);
-
-CREATE TABLE IF NOT EXISTS security_events (
-  event_id TEXT PRIMARY KEY,
-  session_id TEXT,
-  trace_id TEXT,
-  parent_event_id TEXT,
-  timestamp TEXT,
-  agent_id TEXT,
-  model_name TEXT,
-  tool TEXT,
-  kind TEXT,
-  action_type TEXT,
-  risk_score INTEGER,
-  severity TEXT,
-  decision TEXT,
-  raw_json TEXT,
-  prev_hash TEXT,
-  event_hash TEXT
-);
-
-CREATE TABLE IF NOT EXISTS incidents (
-  id TEXT PRIMARY KEY,
-  session_id TEXT,
-  title TEXT,
-  severity TEXT,
-  status TEXT,
-  threat_category TEXT,
-  summary TEXT,
-  target_resource TEXT,
-  agent TEXT,
-  model TEXT,
-  tool TEXT,
-  cwd TEXT,
-  lineage TEXT,
-  payload_preview TEXT,
-  created_at TEXT,
-  updated_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS mcp_inventory (
-  id TEXT PRIMARY KEY,
-  server_name TEXT,
-  command TEXT,
-  config_path TEXT,
-  trust_status TEXT,
-  env_secrets_count INTEGER,
-  flags TEXT,
-  env_vars TEXT,
-  args TEXT,
-  recommendations TEXT,
-  discovered_at TEXT,
-  last_seen_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS skill_inventory (
-  id TEXT PRIMARY KEY,
-  skill_name TEXT,
-  manifest_path TEXT,
-  sha256_hash TEXT,
-  trust_status TEXT,
-  findings_count INTEGER,
-  findings TEXT,
-  discovered_at TEXT,
-  last_seen_at TEXT
-);`
-
-const indices = `
-CREATE INDEX IF NOT EXISTS idx_calls_session ON tool_calls(session_id);
-CREATE INDEX IF NOT EXISTS idx_calls_agent ON tool_calls(agent);
-CREATE INDEX IF NOT EXISTS idx_calls_model ON tool_calls(model);
-CREATE INDEX IF NOT EXISTS idx_sec_events_session ON security_events(session_id);
-CREATE INDEX IF NOT EXISTS idx_sec_events_severity ON security_events(severity);
-CREATE INDEX IF NOT EXISTS idx_sec_events_ts ON security_events(timestamp);
-CREATE INDEX IF NOT EXISTS idx_incidents_session ON incidents(session_id);
-CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents(severity);`
-
 type Store struct {
 	db *sql.DB
 	mu sync.Mutex
 }
 
-// DefaultPath is ~/.chakshu/chakshu.db.
+// DefaultPath returns the canonical path ~/.chakshu/chakshu.db.
 func DefaultPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -114,6 +31,7 @@ func DefaultPath() (string, error) {
 	return filepath.Join(home, ".chakshu", "chakshu.db"), nil
 }
 
+// Open initializes the SQLite database connection, applies schema migrations, and sets performance pragmas.
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
@@ -124,71 +42,131 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("PRAGMA busy_timeout = 10000;"); err != nil {
-		return nil, err
-	}
-	if _, err := db.Exec("PRAGMA journal_mode = WAL;"); err != nil {
-		return nil, err
-	}
-	if _, err := db.Exec("PRAGMA synchronous = NORMAL;"); err != nil {
-		return nil, err
-	}
-	if _, err := db.Exec(schema); err != nil {
-		return nil, err
-	}
-	for _, column := range []string{"status TEXT", "exit_code INTEGER", "duration_ms INTEGER", "output TEXT", "underlying_tool TEXT", "input_tokens INTEGER", "output_tokens INTEGER", "model TEXT"} {
-		if _, err := db.Exec("ALTER TABLE tool_calls ADD COLUMN " + column); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			return nil, err
-		}
-	}
-	for _, column := range []string{"target_resource TEXT", "agent TEXT", "model TEXT", "tool TEXT", "cwd TEXT", "lineage TEXT", "payload_preview TEXT"} {
-		if _, err := db.Exec("ALTER TABLE incidents ADD COLUMN " + column); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			return nil, err
-		}
-	}
-	for _, column := range []string{"flags TEXT", "env_vars TEXT", "args TEXT", "recommendations TEXT"} {
-		if _, err := db.Exec("ALTER TABLE mcp_inventory ADD COLUMN " + column); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			return nil, err
-		}
-	}
-	for _, column := range []string{"findings TEXT"} {
-		if _, err := db.Exec("ALTER TABLE skill_inventory ADD COLUMN " + column); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			return nil, err
-		}
-	}
-	if _, err := db.Exec(indices); err != nil {
-		return nil, err
-	}
-	// Remove blank rows created by orphaned results in earlier versions.
-	_, _ = db.Exec(`DELETE FROM tool_calls WHERE agent = '' AND tool = ''`)
 
-	// Backfill model within sessions where at least one call recorded a model.
-	_, _ = db.Exec(`UPDATE tool_calls
-		SET model = (
-			SELECT m.model
-			FROM tool_calls m
-			WHERE m.session_id = tool_calls.session_id
-			  AND m.model IS NOT NULL
-			  AND m.model != ''
-			LIMIT 1
-		)
-		WHERE (model IS NULL OR model = '')
-		  AND EXISTS (
-			SELECT 1
-			FROM tool_calls m
-			WHERE m.session_id = tool_calls.session_id
-			  AND m.model IS NOT NULL
-			  AND m.model != ''
-		  )`)
+	for _, pragma := range []string{
+		"PRAGMA busy_timeout = 10000;",
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA synchronous = NORMAL;",
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
 
-	// Backfill default agent models for legacy sessions with no recorded model.
-	_, _ = db.Exec(`UPDATE tool_calls SET model = 'gpt-4o' WHERE agent = 'codex' AND (model IS NULL OR model = '')`)
-	_, _ = db.Exec(`UPDATE tool_calls SET model = 'gemini-2.5-flash' WHERE agent = 'gemini' AND (model IS NULL OR model = '')`)
-	_, _ = db.Exec(`UPDATE tool_calls SET model = 'claude-3-5-sonnet' WHERE agent = 'claudecode' AND (model IS NULL OR model = '')`)
+	if _, err := db.Exec(ddlSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	if err := migrateLegacySchema(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	if _, err := db.Exec(ddlIndices); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	// Clean up legacy orphan records and backfill missing models if needed.
+	cleanupAndBackfillLegacyData(db)
 
 	return &Store{db: db}, nil
 }
 
+// migrateLegacySchema verifies existing tables for missing columns and adds them cleanly without query spam.
+func migrateLegacySchema(db *sql.DB) error {
+	migrations := map[string][]string{
+		"tool_calls": {
+			"status TEXT NOT NULL DEFAULT ''",
+			"exit_code INTEGER",
+			"duration_ms INTEGER NOT NULL DEFAULT 0",
+			"output TEXT NOT NULL DEFAULT ''",
+			"underlying_tool TEXT NOT NULL DEFAULT ''",
+			"input_tokens INTEGER NOT NULL DEFAULT 0",
+			"output_tokens INTEGER NOT NULL DEFAULT 0",
+			"model TEXT NOT NULL DEFAULT ''",
+		},
+		"incidents": {
+			"target_resource TEXT",
+			"agent TEXT",
+			"model TEXT",
+			"tool TEXT",
+			"cwd TEXT",
+			"lineage TEXT",
+			"payload_preview TEXT",
+		},
+		"mcp_inventory": {
+			"flags TEXT",
+			"env_vars TEXT",
+			"args TEXT",
+			"recommendations TEXT",
+		},
+		"skill_inventory": {
+			"findings TEXT",
+		},
+	}
+
+	for table, columns := range migrations {
+		existingCols := make(map[string]bool)
+		rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s);", table))
+		if err == nil {
+			for rows.Next() {
+				var cid, notnull, pk int
+				var name, colType string
+				var dflt sql.NullString
+				if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err == nil {
+					existingCols[strings.ToLower(name)] = true
+				}
+			}
+			rows.Close()
+		}
+
+		for _, colDef := range columns {
+			colName := strings.ToLower(strings.Fields(colDef)[0])
+			if !existingCols[colName] {
+				if _, err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", table, colDef)); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// cleanupAndBackfillLegacyData updates legacy database states when unmodeled rows exist.
+func cleanupAndBackfillLegacyData(db *sql.DB) {
+	_, _ = db.Exec(`DELETE FROM tool_calls WHERE agent = '' AND tool = ''`)
+
+	var hasUnmodeled int
+	_ = db.QueryRow(`SELECT 1 FROM tool_calls WHERE (model IS NULL OR model = '') LIMIT 1`).Scan(&hasUnmodeled)
+	if hasUnmodeled == 1 {
+		_, _ = db.Exec(`UPDATE tool_calls
+			SET model = (
+				SELECT m.model
+				FROM tool_calls m
+				WHERE m.session_id = tool_calls.session_id
+				  AND m.model IS NOT NULL
+				  AND m.model != ''
+				LIMIT 1
+			)
+			WHERE (model IS NULL OR model = '')
+			  AND EXISTS (
+				SELECT 1
+				FROM tool_calls m
+				WHERE m.session_id = tool_calls.session_id
+				  AND m.model IS NOT NULL
+				  AND m.model != ''
+			  )`)
+
+		_, _ = db.Exec(`UPDATE tool_calls SET model = 'gpt-4o' WHERE agent = 'codex' AND (model IS NULL OR model = '')`)
+		_, _ = db.Exec(`UPDATE tool_calls SET model = 'gemini-2.5-flash' WHERE agent = 'gemini' AND (model IS NULL OR model = '')`)
+		_, _ = db.Exec(`UPDATE tool_calls SET model = 'claude-3-5-sonnet' WHERE (agent = 'claudecode' OR agent = 'claude-code') AND (model IS NULL OR model = '')`)
+	}
+}
+
+// Close closes the underlying SQLite database connection.
 func (s *Store) Close() error { return s.db.Close() }
 
 // Reset clears calls and offsets so every transcript is read again next run.
@@ -201,18 +179,19 @@ func (s *Store) Reset() (calls, files int64, err error) {
 		return 0, 0, err
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM tool_calls`).Scan(&calls); err != nil {
+
+	resCalls, err := tx.Exec(queryDeleteAllCalls)
+	if err != nil {
 		return 0, 0, err
 	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM offsets`).Scan(&files); err != nil {
+	calls, _ = resCalls.RowsAffected()
+
+	resOffsets, err := tx.Exec(queryDeleteAllOffsets)
+	if err != nil {
 		return 0, 0, err
 	}
-	if _, err := tx.Exec(`DELETE FROM tool_calls`); err != nil {
-		return 0, 0, err
-	}
-	if _, err := tx.Exec(`DELETE FROM offsets`); err != nil {
-		return 0, 0, err
-	}
+	files, _ = resOffsets.RowsAffected()
+
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
@@ -231,17 +210,17 @@ func (s *Store) ResetFromNow(fileOffsets map[string]int64) (calls, files int64, 
 	}
 	defer tx.Rollback()
 
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM tool_calls`).Scan(&calls); err != nil {
+	resCalls, err := tx.Exec(queryDeleteAllCalls)
+	if err != nil {
 		return 0, 0, err
 	}
-	if _, err := tx.Exec(`DELETE FROM tool_calls`); err != nil {
-		return 0, 0, err
-	}
-	if _, err := tx.Exec(`DELETE FROM offsets`); err != nil {
+	calls, _ = resCalls.RowsAffected()
+
+	if _, err := tx.Exec(queryDeleteAllOffsets); err != nil {
 		return 0, 0, err
 	}
 
-	stmt, err := tx.Prepare(`INSERT INTO offsets (path, off) VALUES (?, ?)`)
+	stmt, err := tx.Prepare(queryUpsertOffset)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -263,7 +242,7 @@ func (s *Store) ResetFromNow(fileOffsets map[string]int64) (calls, files int64, 
 // Offset returns how many bytes of path have already been ingested.
 func (s *Store) Offset(path string) (int64, error) {
 	var off int64
-	err := s.db.QueryRow(`SELECT off FROM offsets WHERE path = ?`, path).Scan(&off)
+	err := s.db.QueryRow(queryGetOffset, path).Scan(&off)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -297,96 +276,93 @@ func (s *Store) commitTx(path string, calls []event.ToolCall, newOff int64) erro
 		return err
 	}
 	defer tx.Rollback()
+
+	sessionModels := make(map[string]string)
+
 	for _, c := range calls {
 		if c.Completed {
-			var started string
-			_ = tx.QueryRow(`SELECT COALESCE(ts,'') FROM tool_calls WHERE id=?`, c.ID).Scan(&started)
-			durationMS := int64(0)
-			if start, err := time.Parse(time.RFC3339Nano, started); err == nil && !c.Timestamp.IsZero() && c.Timestamp.After(start) {
-				durationMS = c.Timestamp.Sub(start).Milliseconds()
+			durMS := c.Duration.Milliseconds()
+			tsStr := ""
+			if !c.Timestamp.IsZero() {
+				tsStr = c.Timestamp.UTC().Format(time.RFC3339Nano)
 			}
-			res, err := tx.Exec(`UPDATE tool_calls SET status=?,exit_code=?,duration_ms=?,output=?,model=CASE WHEN ? != '' THEN ? ELSE model END WHERE id=?`,
-				c.Status, c.ExitCode, durationMS, c.Output, c.Model, c.Model, c.ID)
+
+			res, err := tx.Exec(
+				queryUpdateToolCallOutcome,
+				c.Status, c.ExitCode, durMS, durMS, tsStr, tsStr, tsStr, c.Output, c.Model, c.Model, c.ID,
+			)
 			if err != nil {
 				return err
 			}
-			if affected, _ := res.RowsAffected(); affected > 0 {
+
+			affected, _ := res.RowsAffected()
+			if affected > 0 {
 				continue
 			}
+
 			// Parallel tool calls are stored as "<id>-<n>"; attach an otherwise
 			// unmatched result to the first still-pending sibling.
 			if c.Agent == "" {
-				res, err := tx.Exec(`UPDATE tool_calls SET status=?,exit_code=?,duration_ms=?,output=?,model=CASE WHEN ? != '' THEN ? ELSE model END
-					WHERE id = (SELECT id FROM tool_calls WHERE id LIKE ? AND COALESCE(status,'') IN ('','pending') ORDER BY id LIMIT 1)`,
-					c.Status, c.ExitCode, durationMS, c.Output, c.Model, c.Model, c.ID+"-%")
+				res, err := tx.Exec(
+					queryUpdateToolCallSiblingOutcome,
+					c.Status, c.ExitCode, durMS, durMS, tsStr, tsStr, tsStr, c.Output, c.Model, c.Model, c.ID+"-%",
+				)
 				if err != nil {
 					return err
 				}
 				_ = res
-				// Orphan result without a known call: nothing to attach it to.
 				continue
 			}
+			// If c.Agent != "", this is a completed call with full attributes (e.g. user_prompt message)
+			// that needs to be inserted into the database. Fall through to upsert.
 		}
-		ts := ""
-		if !c.Timestamp.IsZero() {
-			ts = c.Timestamp.UTC().Format(time.RFC3339Nano)
-		}
-		status := c.Status
-		if status == "" {
-			status = "pending"
-		}
-		durationMS := c.Duration.Milliseconds()
+
+		var rec ToolCallRecord
+		rec.FromEvent(c)
+
 		if _, err := tx.Exec(
-			`INSERT OR IGNORE INTO tool_calls(id,agent,model,session_id,tool,kind,input,cwd,ts,source,underlying_tool,status,exit_code,duration_ms,output,input_tokens,output_tokens)
-			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			c.ID, c.Agent, c.Model, c.SessionID, c.Tool, c.Kind, c.Input, c.CWD, ts, c.Source, c.UnderlyingTool, status, c.ExitCode, durationMS, c.Output, c.InputTokens, c.OutputTokens); err != nil {
+			queryUpsertToolCall,
+			rec.ID, rec.Agent, rec.Model, rec.SessionID, rec.Tool, rec.Kind, rec.Input, rec.CWD, rec.Timestamp, rec.Source,
+			rec.UnderlyingTool, rec.Status, rec.ExitCode, rec.DurationMS, rec.Output, rec.InputTokens, rec.OutputTokens,
+		); err != nil {
 			return err
 		}
-		if c.Model != "" {
-			if _, err := tx.Exec(`UPDATE tool_calls SET model=? WHERE id=? AND COALESCE(model,'')=''`, c.Model, c.ID); err != nil {
-				return err
-			}
-			if c.SessionID != "" {
-				_, _ = tx.Exec(`UPDATE tool_calls SET model=? WHERE session_id=? AND COALESCE(model,'')=''`, c.Model, c.SessionID)
-			}
-		}
-		if c.InputTokens > 0 || c.OutputTokens > 0 {
-			// backfill real token counts for rows stored by earlier versions
-			if _, err := tx.Exec(`UPDATE tool_calls SET input_tokens=?, output_tokens=? WHERE id=? AND COALESCE(input_tokens,0)=0 AND COALESCE(output_tokens,0)=0`,
-				c.InputTokens, c.OutputTokens, c.ID); err != nil {
-				return err
-			}
+
+		if c.Model != "" && c.SessionID != "" {
+			sessionModels[c.SessionID] = c.Model
 		}
 	}
-	if _, err := tx.Exec(
-		`INSERT INTO offsets(path,off) VALUES(?,?)
-		 ON CONFLICT(path) DO UPDATE SET off = excluded.off`, path, newOff); err != nil {
+
+	for sid, model := range sessionModels {
+		if _, err := tx.Exec(queryPropagateSessionModel, model, sid); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(queryUpsertOffset, path, newOff); err != nil {
 		return err
 	}
-	return tx.Commit()
-}
 
-type Row struct {
-	Key string
-	N   int
+	return tx.Commit()
 }
 
 var groupCols = map[string]string{
 	"session": "session_id", "agent": "agent", "tool": "tool", "kind": "kind", "model": "model",
 }
 
-// CountBy groups call counts by session | agent | tool | kind.
+// CountBy groups call counts by session | agent | tool | kind | model.
 func (s *Store) CountBy(by string) ([]Row, error) {
 	col, ok := groupCols[by]
 	if !ok {
-		return nil, fmt.Errorf("unknown grouping %q (use session, agent, tool or kind)", by)
+		return nil, fmt.Errorf("unknown grouping %q (use session, agent, tool, kind or model)", by)
 	}
-	rows, err := s.db.Query(fmt.Sprintf(
-		`SELECT COALESCE(%s,''), COUNT(*) FROM tool_calls GROUP BY 1 ORDER BY 2 DESC`, col))
+	query := fmt.Sprintf(`SELECT COALESCE(%s,''), COUNT(*) FROM tool_calls GROUP BY 1 ORDER BY 2 DESC`, col)
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+
 	var out []Row
 	for rows.Next() {
 		var r Row
@@ -398,56 +374,45 @@ func (s *Store) CountBy(by string) ([]Row, error) {
 	return out, rows.Err()
 }
 
-const callColumns = `id,agent,COALESCE(model,''),COALESCE(session_id,''),tool,kind,COALESCE(input,''),COALESCE(cwd,''),COALESCE(ts,''),COALESCE(status,''),exit_code,COALESCE(duration_ms,0),COALESCE(output,''),COALESCE(underlying_tool,''),COALESCE(input_tokens,0),COALESCE(output_tokens,0)`
-
 func (s *Store) queryCalls(query string, args ...any) ([]event.ToolCall, error) {
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+
 	var out []event.ToolCall
 	for rows.Next() {
-		var c event.ToolCall
-		var ts string
-		var exitCode sql.NullInt64
-		var durationMS int64
-		if err := rows.Scan(&c.ID, &c.Agent, &c.Model, &c.SessionID, &c.Tool, &c.Kind, &c.Input, &c.CWD, &ts, &c.Status, &exitCode, &durationMS, &c.Output, &c.UnderlyingTool, &c.InputTokens, &c.OutputTokens); err != nil {
+		var rec ToolCallRecord
+		if err := rec.Scan(rows); err != nil {
 			return nil, err
 		}
-		c.Timestamp, _ = time.Parse(time.RFC3339Nano, ts)
-		c.Duration = time.Duration(durationMS) * time.Millisecond
-		if exitCode.Valid {
-			value := int(exitCode.Int64)
-			c.ExitCode = &value
-		}
-		out = append(out, c)
+		out = append(out, rec.ToEvent())
 	}
 	return out, rows.Err()
 }
 
-// Recent returns the newest calls.
+// Recent returns the newest calls up to limit.
 func (s *Store) Recent(limit int) ([]event.ToolCall, error) {
-	return s.queryCalls(`SELECT `+callColumns+` FROM tool_calls ORDER BY ts DESC LIMIT ?`, limit)
+	return s.queryCalls(queryRecentCalls, limit)
 }
 
 // RecentPage returns newest calls skipping offset rows, for pagination.
 func (s *Store) RecentPage(limit, offset int) ([]event.ToolCall, error) {
-	return s.queryCalls(`SELECT `+callColumns+` FROM tool_calls ORDER BY ts DESC LIMIT ? OFFSET ?`, limit, offset)
+	return s.queryCalls(queryRecentCallsPage, limit, offset)
 }
 
-// Total returns the number of stored calls.
+// Total returns the total number of stored tool calls.
 func (s *Store) Total() (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM tool_calls`).Scan(&n)
+	err := s.db.QueryRow(queryTotalCalls).Scan(&n)
 	return n, err
 }
 
 // BySession returns calls for a given full or short session ID in chronological order (ts ASC).
 func (s *Store) BySession(sessionID string) ([]event.ToolCall, error) {
 	cleanID := strings.TrimPrefix(sessionID, "#")
-	return s.queryCalls(`SELECT `+callColumns+` FROM tool_calls WHERE session_id = ? OR session_id LIKE ? ORDER BY ts ASC`,
-		cleanID, "%"+cleanID)
+	return s.queryCalls(queryCallsBySession, cleanID, "%"+cleanID)
 }
 
 // Since returns calls whose timestamp is strictly after ts, in ascending chronological order.
@@ -455,8 +420,7 @@ func (s *Store) Since(ts time.Time, limit int) ([]event.ToolCall, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	return s.queryCalls(`SELECT `+callColumns+` FROM tool_calls WHERE ts > ? ORDER BY ts ASC LIMIT ?`,
-		ts.UTC().Format(time.RFC3339Nano), limit)
+	return s.queryCalls(queryCallsSince, ts.UTC().Format(time.RFC3339Nano), limit)
 }
 
 // SaveSecurityEvent inserts or updates a SecurityEvent and returns its stored hash.
@@ -471,17 +435,8 @@ func (s *Store) SaveSecurityEvent(evt event.SecurityEvent) error {
 
 	tsStr := evt.Timestamp.UTC().Format(time.RFC3339Nano)
 
-	_, err = s.db.Exec(`INSERT INTO security_events (
-		event_id, session_id, trace_id, parent_event_id, timestamp,
-		agent_id, model_name, tool, kind, action_type,
-		risk_score, severity, decision, raw_json, prev_hash, event_hash
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(event_id) DO UPDATE SET
-		risk_score = excluded.risk_score,
-		severity = excluded.severity,
-		decision = excluded.decision,
-		raw_json = excluded.raw_json,
-		event_hash = excluded.event_hash`,
+	_, err = s.db.Exec(
+		queryUpsertSecurityEvent,
 		evt.EventID, evt.Correlation.SessionID, evt.Correlation.TraceID, evt.Correlation.ParentEventID, tsStr,
 		evt.Actor.AgentID, evt.Actor.ModelName, evt.Action.Tool, evt.Action.Kind, evt.Action.ActionType,
 		evt.Security.RiskScore, string(evt.Security.Severity), string(evt.Security.Decision),
@@ -493,14 +448,14 @@ func (s *Store) SaveSecurityEvent(evt event.SecurityEvent) error {
 // GetLatestEventHash returns the event_hash of the most recently recorded security event.
 func (s *Store) GetLatestEventHash() (string, error) {
 	var hash string
-	err := s.db.QueryRow(`SELECT event_hash FROM security_events ORDER BY timestamp DESC, rowid DESC LIMIT 1`).Scan(&hash)
+	err := s.db.QueryRow(queryLatestEventHash).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return hash, err
 }
 
-// ListSecurityEvents queries security events by session ID and optional severity limit.
+// ListSecurityEvents queries security events by session ID and optional limit.
 func (s *Store) ListSecurityEvents(sessionID string, limit int) ([]event.SecurityEvent, error) {
 	if limit <= 0 {
 		limit = 100
@@ -509,10 +464,9 @@ func (s *Store) ListSecurityEvents(sessionID string, limit int) ([]event.Securit
 	var err error
 	if sessionID != "" {
 		cleanID := strings.TrimPrefix(sessionID, "#")
-		rows, err = s.db.Query(`SELECT raw_json FROM security_events WHERE session_id = ? OR session_id LIKE ? ORDER BY timestamp ASC LIMIT ?`,
-			cleanID, "%"+cleanID, limit)
+		rows, err = s.db.Query(querySecurityEventsBySession, cleanID, "%"+cleanID, limit)
 	} else {
-		rows, err = s.db.Query(`SELECT raw_json FROM security_events ORDER BY timestamp DESC LIMIT ?`, limit)
+		rows, err = s.db.Query(querySecurityEventsAll, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -534,26 +488,6 @@ func (s *Store) ListSecurityEvents(sessionID string, limit int) ([]event.Securit
 	return events, rows.Err()
 }
 
-// Incident represents a tracked security incident aggregating policy violations.
-type Incident struct {
-	ID             string    `json:"id"`
-	SessionID      string    `json:"session_id"`
-	Title          string    `json:"title"`
-	Severity       string    `json:"severity"` // CRITICAL, HIGH, MEDIUM, LOW
-	Status         string    `json:"status"`   // OPEN, INVESTIGATING, MITIGATED, RESOLVED
-	ThreatCategory string    `json:"threat_category"`
-	Summary        string    `json:"summary"`
-	TargetResource string    `json:"target_resource,omitempty"`
-	Agent          string    `json:"agent,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	Tool           string    `json:"tool,omitempty"`
-	CWD            string    `json:"cwd,omitempty"`
-	Lineage        []string  `json:"lineage,omitempty"`
-	PayloadPreview string    `json:"payload_preview,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
-}
-
 // SaveIncident stores or updates an incident record.
 func (s *Store) SaveIncident(inc Incident) error {
 	s.mu.Lock()
@@ -563,23 +497,8 @@ func (s *Store) SaveIncident(inc Incident) error {
 	updatedStr := inc.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	lineageJSON, _ := json.Marshal(inc.Lineage)
 
-	_, err := s.db.Exec(`INSERT INTO incidents (
-		id, session_id, title, severity, status, threat_category, summary,
-		target_resource, agent, model, tool, cwd, lineage, payload_preview,
-		created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(id) DO UPDATE SET
-		status = excluded.status,
-		severity = excluded.severity,
-		summary = excluded.summary,
-		target_resource = excluded.target_resource,
-		agent = excluded.agent,
-		model = excluded.model,
-		tool = excluded.tool,
-		cwd = excluded.cwd,
-		lineage = excluded.lineage,
-		payload_preview = excluded.payload_preview,
-		updated_at = excluded.updated_at`,
+	_, err := s.db.Exec(
+		queryUpsertIncident,
 		inc.ID, inc.SessionID, inc.Title, inc.Severity, inc.Status, inc.ThreatCategory, inc.Summary,
 		inc.TargetResource, inc.Agent, inc.Model, inc.Tool, inc.CWD, string(lineageJSON), inc.PayloadPreview,
 		createdStr, updatedStr,
@@ -592,10 +511,7 @@ func (s *Store) ListIncidents(limit int) ([]Incident, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.Query(`SELECT id, session_id, title, severity, status, threat_category, summary,
-		COALESCE(target_resource,''), COALESCE(agent,''), COALESCE(model,''), COALESCE(tool,''), COALESCE(cwd,''), COALESCE(lineage,''), COALESCE(payload_preview,''),
-		created_at, updated_at
-		FROM incidents ORDER BY updated_at DESC LIMIT ?`, limit)
+	rows, err := s.db.Query(queryListIncidents, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -604,36 +520,12 @@ func (s *Store) ListIncidents(limit int) ([]Incident, error) {
 	var incidents []Incident
 	for rows.Next() {
 		var inc Incident
-		var createdStr, updatedStr, lineageStr string
-		if err := rows.Scan(&inc.ID, &inc.SessionID, &inc.Title, &inc.Severity, &inc.Status, &inc.ThreatCategory, &inc.Summary,
-			&inc.TargetResource, &inc.Agent, &inc.Model, &inc.Tool, &inc.CWD, &lineageStr, &inc.PayloadPreview,
-			&createdStr, &updatedStr); err != nil {
+		if err := inc.Scan(rows); err != nil {
 			return nil, err
-		}
-		inc.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdStr)
-		inc.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedStr)
-		if lineageStr != "" && lineageStr != "null" {
-			_ = json.Unmarshal([]byte(lineageStr), &inc.Lineage)
 		}
 		incidents = append(incidents, inc)
 	}
 	return incidents, rows.Err()
-}
-
-// MCPServerRecord models an entry in the MCP inventory catalog.
-type MCPServerRecord struct {
-	ID              string            `json:"id"`
-	ServerName      string            `json:"server_name"`
-	Command         string            `json:"command"`
-	ConfigPath      string            `json:"config_path"`
-	TrustStatus     string            `json:"trust_status"`
-	EnvSecretsCount int               `json:"env_secrets_count"`
-	Flags           []string          `json:"flags"`
-	EnvVars         map[string]string `json:"env_vars"`
-	Args            []string          `json:"args"`
-	Recommendations []string          `json:"recommendations"`
-	DiscoveredAt    time.Time         `json:"discovered_at"`
-	LastSeenAt      time.Time         `json:"last_seen_at"`
 }
 
 // UpsertMCPServer adds or refreshes an MCP server record in the inventory.
@@ -649,20 +541,8 @@ func (s *Store) UpsertMCPServer(rec MCPServerRecord) error {
 	argsBytes, _ := json.Marshal(rec.Args)
 	recBytes, _ := json.Marshal(rec.Recommendations)
 
-	_, err := s.db.Exec(`INSERT INTO mcp_inventory (
-		id, server_name, command, config_path, trust_status, env_secrets_count,
-		flags, env_vars, args, recommendations, discovered_at, last_seen_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(id) DO UPDATE SET
-		command = excluded.command,
-		config_path = excluded.config_path,
-		trust_status = excluded.trust_status,
-		env_secrets_count = excluded.env_secrets_count,
-		flags = excluded.flags,
-		env_vars = excluded.env_vars,
-		args = excluded.args,
-		recommendations = excluded.recommendations,
-		last_seen_at = excluded.last_seen_at`,
+	_, err := s.db.Exec(
+		queryUpsertMCPServer,
 		rec.ID, rec.ServerName, rec.Command, rec.ConfigPath, rec.TrustStatus, rec.EnvSecretsCount,
 		string(flagsBytes), string(envBytes), string(argsBytes), string(recBytes), discStr, lastStr,
 	)
@@ -671,10 +551,7 @@ func (s *Store) UpsertMCPServer(rec MCPServerRecord) error {
 
 // ListMCPServers returns all cataloged MCP servers.
 func (s *Store) ListMCPServers() ([]MCPServerRecord, error) {
-	rows, err := s.db.Query(`SELECT id, server_name, command, config_path, trust_status, env_secrets_count,
-		COALESCE(flags, ''), COALESCE(env_vars, ''), COALESCE(args, ''), COALESCE(recommendations, ''),
-		discovered_at, last_seen_at
-		FROM mcp_inventory ORDER BY server_name ASC`)
+	rows, err := s.db.Query(queryListMCPServers)
 	if err != nil {
 		return nil, err
 	}
@@ -683,50 +560,12 @@ func (s *Store) ListMCPServers() ([]MCPServerRecord, error) {
 	var servers []MCPServerRecord
 	for rows.Next() {
 		var rec MCPServerRecord
-		var discStr, lastStr, flagsStr, envStr, argsStr, recStr string
-		if err := rows.Scan(&rec.ID, &rec.ServerName, &rec.Command, &rec.ConfigPath, &rec.TrustStatus, &rec.EnvSecretsCount,
-			&flagsStr, &envStr, &argsStr, &recStr, &discStr, &lastStr); err != nil {
+		if err := rec.Scan(rows); err != nil {
 			return nil, err
-		}
-		rec.DiscoveredAt, _ = time.Parse(time.RFC3339Nano, discStr)
-		rec.LastSeenAt, _ = time.Parse(time.RFC3339Nano, lastStr)
-		if flagsStr != "" && flagsStr != "null" {
-			_ = json.Unmarshal([]byte(flagsStr), &rec.Flags)
-		}
-		if envStr != "" && envStr != "null" {
-			_ = json.Unmarshal([]byte(envStr), &rec.EnvVars)
-		}
-		if argsStr != "" && argsStr != "null" {
-			_ = json.Unmarshal([]byte(argsStr), &rec.Args)
-		}
-		if recStr != "" && recStr != "null" {
-			_ = json.Unmarshal([]byte(recStr), &rec.Recommendations)
-		}
-		if rec.Flags == nil {
-			rec.Flags = []string{}
-		}
-		if rec.Args == nil {
-			rec.Args = []string{}
-		}
-		if rec.Recommendations == nil {
-			rec.Recommendations = []string{}
 		}
 		servers = append(servers, rec)
 	}
 	return servers, rows.Err()
-}
-
-// SkillRecord models an entry in the skill inventory catalog.
-type SkillRecord struct {
-	ID            string    `json:"id"`
-	SkillName     string    `json:"skill_name"`
-	ManifestPath  string    `json:"manifest_path"`
-	SHA256Hash    string    `json:"sha256_hash"`
-	TrustStatus   string    `json:"trust_status"`
-	FindingsCount int       `json:"findings_count"`
-	Findings      []string  `json:"findings"`
-	DiscoveredAt  time.Time `json:"discovered_at"`
-	LastSeenAt    time.Time `json:"last_seen_at"`
 }
 
 // UpsertSkill adds or refreshes an agent skill record in the inventory.
@@ -738,25 +577,17 @@ func (s *Store) UpsertSkill(rec SkillRecord) error {
 	lastStr := rec.LastSeenAt.UTC().Format(time.RFC3339Nano)
 	findingsBytes, _ := json.Marshal(rec.Findings)
 
-	_, err := s.db.Exec(`INSERT INTO skill_inventory (
-		id, skill_name, manifest_path, sha256_hash, trust_status, findings_count, findings, discovered_at, last_seen_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(id) DO UPDATE SET
-		manifest_path = excluded.manifest_path,
-		sha256_hash = excluded.sha256_hash,
-		trust_status = excluded.trust_status,
-		findings_count = excluded.findings_count,
-		findings = excluded.findings,
-		last_seen_at = excluded.last_seen_at`,
-		rec.ID, rec.SkillName, rec.ManifestPath, rec.SHA256Hash, rec.TrustStatus, rec.FindingsCount, string(findingsBytes), discStr, lastStr,
+	_, err := s.db.Exec(
+		queryUpsertSkill,
+		rec.ID, rec.SkillName, rec.ManifestPath, rec.SHA256Hash, rec.TrustStatus, rec.FindingsCount,
+		string(findingsBytes), discStr, lastStr,
 	)
 	return err
 }
 
 // ListSkills returns all cataloged agent skills.
 func (s *Store) ListSkills() ([]SkillRecord, error) {
-	rows, err := s.db.Query(`SELECT id, skill_name, manifest_path, sha256_hash, trust_status, findings_count, COALESCE(findings, ''), discovered_at, last_seen_at
-		FROM skill_inventory ORDER BY skill_name ASC`)
+	rows, err := s.db.Query(queryListSkills)
 	if err != nil {
 		return nil, err
 	}
@@ -765,17 +596,8 @@ func (s *Store) ListSkills() ([]SkillRecord, error) {
 	var skills []SkillRecord
 	for rows.Next() {
 		var rec SkillRecord
-		var discStr, lastStr, findingsStr string
-		if err := rows.Scan(&rec.ID, &rec.SkillName, &rec.ManifestPath, &rec.SHA256Hash, &rec.TrustStatus, &rec.FindingsCount, &findingsStr, &discStr, &lastStr); err != nil {
+		if err := rec.Scan(rows); err != nil {
 			return nil, err
-		}
-		rec.DiscoveredAt, _ = time.Parse(time.RFC3339Nano, discStr)
-		rec.LastSeenAt, _ = time.Parse(time.RFC3339Nano, lastStr)
-		if findingsStr != "" && findingsStr != "null" {
-			_ = json.Unmarshal([]byte(findingsStr), &rec.Findings)
-		}
-		if rec.Findings == nil {
-			rec.Findings = []string{}
 		}
 		skills = append(skills, rec)
 	}

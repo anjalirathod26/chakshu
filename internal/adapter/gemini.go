@@ -36,10 +36,13 @@ func (Gemini) Roots() []string {
 
 func (Gemini) Match(path string) bool {
 	base := filepath.Base(path)
+	clean := filepath.ToSlash(path)
+	if strings.Contains(clean, "/chunks/") || base == "transcript_full.jsonl" {
+		return false
+	}
 	if base == "transcript.jsonl" {
 		return true
 	}
-	clean := filepath.ToSlash(path)
 	return strings.Contains(clean, "/.gemini/") && strings.HasSuffix(clean, ".jsonl")
 }
 

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,5 +66,71 @@ func TestMCPAuditAndParser(t *testing.T) {
 	found := DiscoverConfigFiles(tmpDir)
 	if len(found) != 1 {
 		t.Fatalf("expected 1 config file, got %d", len(found))
+	}
+}
+
+func TestExampleMCPConfig(t *testing.T) {
+	exampleDir := filepath.Join("..", "..", "examples")
+	cfgPath := filepath.Join(exampleDir, "mcp.json")
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+		t.Fatalf("example mcp.json not found at %s", cfgPath)
+	}
+
+	found := DiscoverConfigFiles(exampleDir)
+	if len(found) != 1 {
+		t.Fatalf("expected 1 config file discovered in examples/, got %d", len(found))
+	}
+
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("failed reading example config: %v", err)
+	}
+
+	var cfg ConfigFile
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("failed unmarshaling example config: %v", err)
+	}
+
+	// 1. Verify remote-eval-service is flagged as untrusted
+	evalSrv, ok := cfg.MCPServers["remote-eval-service"]
+	if !ok {
+		t.Fatalf("expected 'remote-eval-service' in example config")
+	}
+	trust, secrets := AuditServerConfig(evalSrv)
+	if trust != "untrusted" {
+		t.Errorf("expected remote-eval-service to be untrusted, got %s", trust)
+	}
+	if secrets != 1 {
+		t.Errorf("expected 1 secret detected in remote-eval-service, got %d", secrets)
+	}
+
+	// 2. Verify github server is flagged for unpinned package & token
+	ghSrv, ok := cfg.MCPServers["github"]
+	if !ok {
+		t.Fatalf("expected 'github' in example config")
+	}
+	details := AuditServerDetails(ghSrv)
+	if details.TrustStatus != "flagged" {
+		t.Errorf("expected github server to be flagged, got %s", details.TrustStatus)
+	}
+	if details.EnvSecretsCount != 1 {
+		t.Errorf("expected 1 secret in github server, got %d", details.EnvSecretsCount)
+	}
+
+	// 3. Verify postgres and filesystem are safe/verified
+	pgSrv, ok := cfg.MCPServers["postgres"]
+	if !ok {
+		t.Fatalf("expected 'postgres' in example config")
+	}
+	if trust, _ := AuditServerConfig(pgSrv); trust != "verified" {
+		t.Errorf("expected postgres to be verified, got %s", trust)
+	}
+
+	fsSrv, ok := cfg.MCPServers["filesystem"]
+	if !ok {
+		t.Fatalf("expected 'filesystem' in example config")
+	}
+	if trust, _ := AuditServerConfig(fsSrv); trust != "verified" {
+		t.Errorf("expected filesystem to be verified, got %s", trust)
 	}
 }

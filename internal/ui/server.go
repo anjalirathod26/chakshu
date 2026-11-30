@@ -112,7 +112,7 @@ func toUICall(c event.ToolCall, now time.Time, opts formatter.FormatOptions) UIC
 			modelName = "gpt-4o"
 		case "gemini":
 			modelName = "gemini-2.5-flash"
-		case "claudecode":
+		case "claudecode", "claude-code":
 			modelName = "claude-3-5-sonnet"
 		}
 	}
@@ -371,6 +371,7 @@ func Handler(st *store.Store) http.Handler {
 
 	// API: single session deep dive
 	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
+		refresh(st)
 		queryID := r.URL.Query().Get("id")
 		if queryID == "" {
 			http.Error(w, "missing session id parameter", http.StatusBadRequest)

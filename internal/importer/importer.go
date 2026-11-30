@@ -78,6 +78,9 @@ func ImportPath(st *store.Store, root string, targetAgent string) (ImportStats, 
 						if parsed[i].SessionID == "" {
 							parsed[i].SessionID = sessionID
 						}
+						if matchedAdapter.Name() == "gemini" && parsed[i].SessionID != "" && !strings.Contains(parsed[i].ID, parsed[i].SessionID) {
+							parsed[i].ID = parsed[i].SessionID + "-" + parsed[i].ID
+						}
 					}
 					calls = append(calls, parsed...)
 				}
