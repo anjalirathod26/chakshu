@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -32,8 +33,8 @@ import (
 	"chakshu/internal/watcher"
 )
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `usage: chakshu <command>
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, `usage: chakshu <command>
 
   daemon                      watch agent transcripts and record tool calls
   stop                        stop the running daemon
@@ -51,6 +52,10 @@ func usage() {
   import <path> [--agent NAME]
   export [--format json|csv] [--session ID] [--agent NAME] [--limit N]
   ui    [--host 127.0.0.1] [--port 8080]`)
+}
+
+func usage() {
+	printUsage(os.Stderr)
 	os.Exit(2)
 }
 
@@ -125,6 +130,10 @@ func reset(args []string) {
 func main() {
 	if len(os.Args) < 2 {
 		usage()
+	}
+	if os.Args[1] == "help" || os.Args[1] == "--help" || os.Args[1] == "-h" {
+		printUsage(os.Stdout)
+		return
 	}
 	if os.Args[1] == "stop" {
 		pid, err := pidfile.Stop(10 * time.Second)
