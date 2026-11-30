@@ -9,28 +9,35 @@ import (
 // ANSI color sequences matching Chakshu eagle theme (#00D2FF).
 const (
 	ansiCyan  = "\033[38;2;0;210;255m"
+	ansiBold  = "\033[1m"
 	ansiDim   = "\033[2m"
 	ansiReset = "\033[0m"
 )
 
-// Stylized eagle art mirroring chakshu.svg
+// Geometric eagle emblem and modern slant typography
 const (
-	eagleArt = `    \             /
-   \   .---.   /     ____ _           _       _            
-    \ / o v o \ /     / ___| |__   __ _| | _____| |__  _   _ 
-     >   -^-   <     | |   | '_ \ / _` + "`" + ` | |/ / __| '_ \| | | |
-    / /|     |\ \    | |___| | | | (_| |   <\__ \ | | | |_| |
-   /_/ ` + "`" + `-----' \_\    \____|_| |_|\__,_|_|\_\___/_| |_|\__,_|`
-	tagline = "       Chakshu (चक्षु) • Local-first AI Agent Observability"
+	eagleEmblem = `             ▄▄         ▄▄
+           ▄████▄ ▄█▄ ▄████▄
+          ▀█████████████████▀
+            ▀███  ▀█▀  ███▀
+              ▀         ▀`
+
+	wordmark = `   ______              __           __          
+  / ____/ /_  ____ _  / /__ _____  / /_  __  __ 
+ / /   / __ \/ __ ` + "`" + `/ / //_// ___/ / __ \/ / / / 
+/ /___/ / / / /_/ / / ,<  (__  ) / / / / /_/ /  
+\____/_/ /_/\__,_/ /_/|_|/____/ /_/ /_/\__,_/   `
+
+	tagline = "   Chakshu (चक्षु) • Local-first AI Agent Observability"
 )
 
-// Banner returns the stylized Chakshu eagle ASCII logo.
+// Banner returns the stylized Chakshu eagle banner.
 // If noColor is true, ANSI escape codes are omitted.
 func Banner(noColor bool) string {
 	if noColor {
-		return eagleArt + "\n" + tagline
+		return eagleEmblem + "\n\n" + wordmark + "\n" + tagline
 	}
-	return ansiCyan + eagleArt + ansiReset + "\n" + ansiDim + tagline + ansiReset
+	return ansiCyan + eagleEmblem + "\n\n" + ansiBold + ansiCyan + wordmark + ansiReset + "\n" + ansiDim + tagline + ansiReset
 }
 
 // ShouldColorize returns true if output to w should include ANSI colors.
