@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { SessionDetail as SessionDetailType } from '../lib/types';
 import { TraceList } from './TraceList';
+import { MemoryDetailView } from './MemoryDetailView';
 import {
   formatDuration,
   formatTokens,
@@ -33,6 +34,7 @@ import {
   Lock,
   EyeOff,
   Layers,
+  Brain,
 } from 'lucide-react';
 
 interface SessionDetailProps {
@@ -245,6 +247,13 @@ export const SessionDetail: React.FC<SessionDetailProps> = ({
           >
             <KeyRound size={13} />
             <span>Secret Variables ({credential_accesses.length})</span>
+          </button>
+          <button
+            className={`subtab-button ${currentSubTab === 'memory' ? 'active' : ''}`}
+            onClick={() => onSubTabChange('memory')}
+          >
+            <Brain size={13} />
+            <span>Context & Memory {detail?.memory?.context_report?.utilization_percent ? `(${detail.memory.context_report.utilization_percent}%)` : ''}</span>
           </button>
         </div>
       </div>
@@ -600,6 +609,16 @@ export const SessionDetail: React.FC<SessionDetailProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* Subtab 5: Context & Memory */}
+      {currentSubTab === 'memory' && (
+        <MemoryDetailView
+          memory={detail?.memory}
+          calls={calls}
+          agent={summary.agent}
+          primaryModel={primaryModel}
+        />
       )}
     </div>
   );

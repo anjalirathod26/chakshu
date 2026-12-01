@@ -78,12 +78,13 @@ flowchart TD
 ### 5. Policy Engine & Incident Management (`internal/policy`, `internal/incident`)
 - Evaluates actions against defined security policies.
 - Automatically flags incidents and computes risk severity levels (INFO, LOW, MEDIUM, HIGH, CRITICAL).
-- Provides agent process discovery (`ps`) and process lifecycle controls (`kill`, `terminate`, `pause`, `resume`) that strictly validate process identity before executing OS signals.
+- Provides agent process discovery (`ps`) extracting PID, command line, real-time RSS RAM (MB), VSZ, and %MEM, along with process lifecycle controls (`kill`, `terminate`, `pause`, `resume`) that strictly validate process identity before executing OS signals.
 
 ### 6. Embedded Web UI (`internal/ui` & `web/`)
 - Modern Next.js 16 (React 19 + TypeScript) dashboard statically compiled and embedded into the Go binary using `embed.FS`.
-- Communicates with local REST endpoints (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/processes`, `/api/meta`).
-- Client-side hash routing (`#/sessions/:id`, `#/calls`, `#/audit`, `#/plugins`) ensuring robust page refreshes on static servers.
+- Communicates with local REST endpoints (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/processes`, `/api/memory`, `/api/meta`).
+- Client-side hash routing (`#/sessions/:id/:subtab`, `#/calls`, `#/audit`, `#/plugins`) ensuring robust page refreshes on static servers.
+- Features deep-dive session subtabs: Execution Trace, Performance & Tokens, Touched Files & Safety, Secret Variables, and Context & Memory Analytics.
 - Automatic polling suspension when browser tab is inactive (Pause-on-Blur).
 
 ### 7. Plugin Engine & Discovery Catalog (`internal/plugin`)
@@ -95,6 +96,15 @@ flowchart TD
   - **MCP Servers:** `mcp_config.json`
   - **Lifecycle Hooks:** `hooks.json`
 - Executes static supply-chain security analysis (detecting hazardous shell commands, unredacted API secrets, prompt injections) and computes deterministic cryptographic SHA-256 fingerprints.
+
+### 8. Agent Memory Subsystem (`internal/memory`)
+- Implements comprehensive 3-tier memory observability:
+  - **Working Context Window Memory:** Tracks turn-by-turn context expansion against model context window limits (Claude 200k, Gemini 1M–2M, GPT-4o 128k), calculating saturation percentage (<50% optimal, 50–75% elevated, >75% critical context fatigue), moving-average turns to exhaustion, and context window compaction/truncation events.
+  - **Memory Bloat Hotspot Detection:** Identifies anomalous tool invocations that injected massive token outputs into working memory (>8k tokens or >3x average).
+  - **Context Composition Breakdown:** Analyzes the distribution between Tool Outputs, Persistent Rules, User Prompts, and Model Outputs.
+  - **Persistent Knowledge Memory Bank:** Passively discovers workspace and user-level instruction artifacts (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.gemini/rules/*.md`, `copilot-instructions.md`), categorizing rules and computing exact token weights.
+  - **Token Tax Calculator:** Evaluates continuous prompt overhead and dollar cost ($/100 turns) incurred by injecting static rules into prompts.
+  - **Memory Security & Conflict Auditor:** Audits persistent memory files for prompt injection directives, command execution risks, credential leaks, and cross-memory configuration conflicts.
 
 ---
 

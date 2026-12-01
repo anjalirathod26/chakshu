@@ -11,14 +11,15 @@ Whether you are OpenAI Codex, Claude Code, Cursor, Gemini CLI, GitHub Copilot, o
 Chakshu is a local-first, single-binary Go daemon, terminal CLI, and embedded Next.js web observability dashboard for AI agent activity.
 
 ### Subsystem Directory Map
-- `cmd/chakshu/main.go`: CLI entry point wiring all subcommands (`daemon`, `stop`, `reset`, `count`, `logs`, `tail`, `stats`, `audit`, `audit-mcp`, `audit-skills`, `plugins`, `audit-plugins`, `incidents`, `ps`, `kill`, `import`, `export`, `ui`).
+- `cmd/chakshu/main.go`: CLI entry point wiring all subcommands (`daemon`, `stop`, `reset`, `count`, `logs`, `tail`, `stats`, `memory`, `audit`, `audit-mcp`, `audit-skills`, `plugins`, `audit-plugins`, `incidents`, `ps`, `kill`, `import`, `export`, `ui`).
 - `internal/adapter/`: Per-agent transcript parsers (`Codex`, `ClaudeCode`, `Gemini`). Keep agent-specific parsing in its adapter and register new adapters through `internal/adapter/adapter.go`.
 - `internal/watcher/`: Tails transcript logs incrementally with transactional byte-offset checkpointing.
 - `internal/event/`: Core `ToolCall` and `SecurityEvent` schema with model attribution.
 - `internal/store/`: SQLite persistence (`modernc.org/sqlite`, zero CGO) with automatic schema migration and backfill (`tool_calls`, `offsets`, `security_events`, `incidents`, `mcp_inventory`, `skill_inventory`, `plugin_inventory`).
 - `internal/formatter/`: Terminal row formatting, command wrapper unwrapping, home-path collapsing, short session ID collision resolution, column alignment, and terminal truncation.
 - `internal/audit/`: Security anomaly detection (destructive commands, credential leaks, remote script execution, path traversal, chained attack sequences).
-- `internal/incident/`: Incident management, running agent process discovery (`chakshu ps`), and emergency controls (`chakshu kill`).
+- `internal/incident/`: Incident management, running agent process discovery with RSS RAM tracking (`chakshu ps`), and emergency controls (`chakshu kill`).
+- `internal/memory/`: 3-tier agent memory engine (context window saturation metrics, turn trajectory growth curves, context bloat hotspot detection, persistent memory bank cataloging, prompt token tax calculations, and rule security auditing).
 - `internal/mcp/`: Passive MCP server manifest discovery and security audits.
 - `internal/skill/`: Local agent skill cataloging and prompt-injection auditing.
 - `internal/plugin/`: Passive multi-agent plugin discovery (Antigravity, Claude Code, Gemini CLI, Cursor), manifest parsing (`plugin.json`, `gemini-extension.json`, `.claude-plugin/plugin.json`), bundled capability inspection (Skills, Rules, MCP, Hooks), and static supply-chain security auditing.
@@ -26,9 +27,9 @@ Chakshu is a local-first, single-binary Go daemon, terminal CLI, and embedded Ne
 - `internal/stats/`: Session and agent telemetry aggregation, model-wise session metrics (`ModelStat`), latency distributions, failure rates, model-specific pricing calculation, and 5-minute active window tracking.
 - `internal/importer/`: Retroactive transcript log file and directory ingestion with SQLite batch commits.
 - `internal/exporter/`: Telemetry export in structured JSON and CSV formats.
-- `internal/ui/`: Embedded HTTP server and REST API for the web dashboard (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/incidents`, `/api/processes`, `/api/meta`).
+- `internal/ui/`: Embedded HTTP server and REST API for the web dashboard (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/incidents`, `/api/processes`, `/api/memory`, `/api/meta`).
 - `internal/pidfile/`: Daemon lifecycle and single-instance PID management.
-- `web/`: Next.js 16 (React 19 + TypeScript) web dashboard statically exported (`output: 'export'`) to `internal/ui/dist/` and served natively by `chakshu ui` (including Sessions, Tool Calls, Security Audit, and Plugin Store).
+- `web/`: Next.js 16 (React 19 + TypeScript) web dashboard statically exported (`output: 'export'`) to `internal/ui/dist/` and served natively by `chakshu ui` (including Sessions, Tool Calls, Security Audit, Plugin Store, and Context & Memory Analytics).
 
 ---
 

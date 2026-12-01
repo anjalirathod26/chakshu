@@ -1654,6 +1654,22 @@ export const AuditView: React.FC<AuditViewProps> = ({
                       >
                         ✓ Verified Agent Binary
                       </span>
+                      {proc.rss_mb !== undefined && proc.rss_mb > 0 && (
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            background: proc.memory_status === 'leak_warning' ? 'var(--danger-subtle)' : proc.memory_status === 'elevated' ? 'var(--warn-subtle)' : 'var(--bg-secondary)',
+                            color: proc.memory_status === 'leak_warning' ? 'var(--danger)' : proc.memory_status === 'elevated' ? 'var(--warn)' : 'var(--text)',
+                            border: '1px solid var(--border)',
+                          }}
+                          title={`Virtual Memory: ${proc.vsz_mb || 0} MB • System %MEM: ${proc.memory_percent || 0}%`}
+                        >
+                          RAM: {proc.rss_mb} MB {proc.memory_status === 'leak_warning' ? '🚨 Leak Warning' : proc.memory_status === 'elevated' ? '⚠️ Elevated' : ''}
+                        </span>
+                      )}
                     </div>
 
                     {/* Killswitch action controls */}

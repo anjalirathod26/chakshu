@@ -92,3 +92,55 @@ func TestIncidentManagementAndKillSwitch(t *testing.T) {
 		t.Errorf("expected audit.go, got %q", target3)
 	}
 }
+
+func TestParseProcessOutputWithMemory(t *testing.T) {
+	samplePS := `  PID   RSS    VSZ %MEM COMMAND
+ 1001 25600 500000  0.5 node /usr/local/bin/claude
+ 1002 512000 1200000 2.5 python3 -m gemini
+ 1003  1024  10000  0.1 /bin/bash -c ls
+ 1004 1258291 2500000 6.0 codex app-server
+`
+	procs, err := ParseProcessOutput(samplePS, 9999)
+	if err != nil {
+		t.Fatalf("ParseProcessOutput error: %v", err)
+	}
+
+	if len(procs) != 3 {
+		t.Fatalf("expected 3 detected agents, got %d", len(procs))
+	}
+
+	// 1001: claude, RSS = 25600 KB = 25 MB
+	if procs[0].Agent != "claude" || procs[0].RSSMB != 25.0 || procs[0].MemoryStatus != "normal" {
+		t.Errorf("unexpected proc 0: %+v", procs[0])
+	}
+
+	// 1002: gemini, RSS = 512000 KB = 500 MB (elevated)
+	if procs[1].Agent != "gemini" || procs[1].RSSMB != 500.0 || procs[1].MemoryStatus != "elevated" {
+		t.Errorf("unexpected proc 1: %+v", procs[1])
+	}
+
+	// 1004: codex, RSS = 1258291 KB = ~1228.8 MB (leak_warning)
+	if procs[2].Agent != "codex" || procs[2].MemoryStatus != "leak_warning" {
+		t.Errorf("unexpected proc 2: %+v", procs[2])
+	}
+}
+
+func TestParseProcessOutputFallbackFormat(t *testing.T) {
+	samplePS := `  PID COMMAND
+ 2001 claude
+ 2002 node /usr/local/bin/gemini --flag a b
+`
+	procs, err := ParseProcessOutput(samplePS, 9999)
+	if err != nil {
+		t.Fatalf("ParseProcessOutput error: %v", err)
+	}
+	if len(procs) != 2 {
+		t.Fatalf("expected 2 detected agents, got %d", len(procs))
+	}
+	if procs[0].PID != 2001 || procs[0].Agent != "claude" || procs[0].Command != "claude" || procs[0].RSSMB != 0 {
+		t.Errorf("unexpected fallback proc 0: %+v", procs[0])
+	}
+	if procs[1].PID != 2002 || procs[1].Agent != "gemini" || procs[1].Command != "node /usr/local/bin/gemini --flag a b" || procs[1].RSSMB != 0 {
+		t.Errorf("unexpected fallback proc 1: %+v", procs[1])
+	}
+}

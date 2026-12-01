@@ -25,6 +25,7 @@ import (
 	"chakshu/internal/importer"
 	"chakshu/internal/incident"
 	"chakshu/internal/mcp"
+	"chakshu/internal/memory"
 	"chakshu/internal/pidfile"
 	"chakshu/internal/plugin"
 	"chakshu/internal/skill"
@@ -46,6 +47,7 @@ func printUsage(w io.Writer) {
   logs  [N] [-f|--follow] [--limit N] [--session ID] [--agent NAME] [--status ok|fail|pending] [--full|--wide] [--details]
   tail  [-n N] [--session ID] [--agent NAME]
   stats [--session ID] [--agent NAME] [--limit N]
+  memory [--session ID]       analyze agent context window, memory bank tax & process RAM
   audit [--session ID] [--agent NAME] [--level low|medium|high|critical] [--limit N]
   audit-mcp                   audit local MCP configuration manifests & secrets
   audit-skills                audit local skill packages & prompt injection indicators
@@ -618,6 +620,135 @@ func main() {
 			fmt.Printf("    ↳ Summary: %s (updated: %s)\n", inc.Summary, inc.UpdatedAt.Format(time.RFC822))
 		}
 
+	case "memory":
+		fs := flag.NewFlagSet("memory", flag.ExitOnError)
+		session := fs.String("session", "", "filter by session ID")
+		fs.Parse(os.Args[2:])
+
+		cwd, _ := os.Getwd()
+		home, _ := os.UserHomeDir()
+		bank, err := memory.DiscoverMemoryBank(cwd, home)
+		if err != nil {
+			log.Fatalf("failed to discover memory bank: %v", err)
+		}
+		totalRuleTokens, ruleTax := memory.CalculateMemoryTax(bank, "claude-code")
+
+		fmt.Println("🧠 CHAKSHU AGENT MEMORY ANALYTICS")
+		fmt.Println("=================================")
+
+		// 1. Persistent Memory Bank
+		fmt.Println()
+		fmt.Println("📁 Persistent Knowledge & Rule Memories:")
+		if len(bank) == 0 {
+			fmt.Println("  (no persistent memory files found in workspace or ~/.claude, ~/.gemini)")
+		} else {
+			for _, item := range bank {
+				statusIcon := "✅"
+				if item.AuditStatus == "flagged" {
+					statusIcon = "⚠️"
+				}
+				fmt.Printf("  • %-24s [%s] %-10s (%d tokens, ~$%.4f/100 turns) %s %s\n",
+					item.Name, item.Scope, item.AgentTarget, item.TokenCount, item.TokenTaxPer100Turns, statusIcon, item.AuditStatus)
+				if len(item.AuditFindings) > 0 {
+					for _, f := range item.AuditFindings {
+						fmt.Printf("    ↳ Warning: %s\n", f)
+					}
+				}
+			}
+			fmt.Printf("  Total Persistent Rules: %d tokens (~$%.4f tax per 100 turns)\n", totalRuleTokens, ruleTax)
+		}
+
+		// Check cross memory conflicts
+		conflicts := memory.AuditCrossMemoryConflicts(bank)
+		if len(conflicts) > 0 {
+			fmt.Println("\n⚠️  Cross-Memory Conflicts:")
+			for _, conf := range conflicts {
+				fmt.Printf("  • %s\n", conf)
+			}
+		}
+
+		// 2. Session Context Window Analytics
+		var calls []event.ToolCall
+		if *session != "" {
+			calls, _ = st.BySession(*session)
+		} else {
+			recent, _ := st.Recent(500)
+			if len(recent) > 0 {
+				lastSID := recent[0].SessionID
+				for _, c := range recent {
+					if c.SessionID == lastSID {
+						calls = append(calls, c)
+					}
+				}
+			}
+		}
+
+		if len(calls) > 0 {
+			report, _, comp, hotspots := memory.AnalyzeSessionContext(calls, totalRuleTokens)
+			shortSID := calls[0].SessionID
+			if len(shortSID) > 8 {
+				shortSID = shortSID[:8]
+			}
+			fmt.Println()
+			fmt.Printf("🎯 Working Context Window (Session #%s):\n", shortSID)
+			fmt.Printf("  Model:               %s (Capacity: %d tokens)\n", report.Model, report.ContextCapacityTokens)
+			fmt.Printf("  Current Context:     %d tokens\n", report.CurrentContextTokens)
+			fmt.Printf("  Peak Context:        %d tokens\n", report.PeakContextTokens)
+
+			// Ascii progress bar
+			barWidth := 20
+			filled := int((report.UtilizationPercent / 100.0) * float64(barWidth))
+			if filled > barWidth {
+				filled = barWidth
+			}
+			bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled)
+			statusBadge := "Optimal"
+			if report.Status == "critical" {
+				statusBadge = "🚨 Critical (>75% Context Fatigue)"
+			} else if report.Status == "elevated" {
+				statusBadge = "⚠️ Elevated (>50%)"
+			}
+			fmt.Printf("  Saturation:          [%s] %.1f%% (%s)\n", bar, report.UtilizationPercent, statusBadge)
+			if report.TurnsToExhaustion >= 0 {
+				fmt.Printf("  Turns to Exhaustion: ~%d turns\n", report.TurnsToExhaustion)
+			}
+			if report.CompactionEventsCount > 0 {
+				fmt.Printf("  Compaction Events:   %d detected\n", report.CompactionEventsCount)
+			}
+
+			// Composition
+			fmt.Println()
+			fmt.Println("📊 Context Composition:")
+			fmt.Printf("  • Tool Outputs/Files: %d tokens (%.1f%%)\n", comp.ToolOutputTokens, comp.ToolOutputPercent)
+			fmt.Printf("  • Persistent Rules:   %d tokens (%.1f%%)\n", comp.RulesAndSystemTokens, comp.RulesSystemPercent)
+			fmt.Printf("  • User Prompts:       %d tokens (%.1f%%)\n", comp.UserPromptTokens, comp.UserPromptPercent)
+			fmt.Printf("  • Assistant Output:   %d tokens (%.1f%%)\n", comp.AgentOutputTokens, comp.AgentOutputPercent)
+
+			if len(hotspots) > 0 {
+				fmt.Println()
+				fmt.Println("🔥 Top Memory Ingestion Spikes (Context Bloat Hotspots):")
+				for _, h := range hotspots {
+					fmt.Printf("  • Turn #%-2d %-16s +%d tokens  (%s)\n", h.StepIndex, h.Tool, h.TurnTokens, h.SpikeReason)
+				}
+			}
+		}
+
+		// 3. Process Memory
+		procs, _ := incident.DiscoverAgentProcesses()
+		if len(procs) > 0 {
+			fmt.Println()
+			fmt.Println("🖥️  Agent OS Process Memory (RAM):")
+			for _, p := range procs {
+				statusBadge := "Normal"
+				if p.MemoryStatus == "leak_warning" {
+					statusBadge = "🚨 Leak Warning (>1GB)"
+				} else if p.MemoryStatus == "elevated" {
+					statusBadge = "⚠️ Elevated (>400MB)"
+				}
+				fmt.Printf("  • PID %-7d %-14s RSS: %6.1f MB  VSZ: %6.1f MB  (%s)\n", p.PID, p.Name, p.RSSMB, p.VSZMB, statusBadge)
+			}
+		}
+
 	case "ps":
 		procs, err := incident.DiscoverAgentProcesses()
 		if err != nil {
@@ -630,10 +761,10 @@ func main() {
 		fmt.Printf("🤖 DISCOVERED %d ACTIVE AI AGENT PROCESSES:\n", len(procs))
 		for _, p := range procs {
 			cmdPreview := p.Command
-			if len(cmdPreview) > 80 {
-				cmdPreview = cmdPreview[:80] + "..."
+			if len(cmdPreview) > 60 {
+				cmdPreview = cmdPreview[:60] + "..."
 			}
-			fmt.Printf("  • PID %-7d %-16s %s\n", p.PID, p.Name, cmdPreview)
+			fmt.Printf("  • PID %-7d %-14s %6.1f MB RAM (%s)  %s\n", p.PID, p.Name, p.RSSMB, p.MemoryStatus, cmdPreview)
 		}
 
 	case "kill":

@@ -46,6 +46,7 @@ Chakshu records and audits this in one secure, local place.
 - **Session Model-Wise Analysis**: Dedicated breakdown of all LLM models used within a session (call share %, prompt/completion tokens, duration, and subtotal cost per model).
 - **Execution Trace**: Step-by-step accordion with duration badges, model tags, exit codes, unwrapped command previews, and one-click copy for payloads and terminal outputs.
 - **Token & Cost Intelligence**: Measures real `input_tokens` and `output_tokens` directly from assistant API logs, displaying prompt vs completion breakdown, API-measured vs estimated badges, and model-specific API pricing.
+- **Agent Memory Analytics**: Comprehensive 3-tier memory observability: working context window saturation gauge, remaining turns to exhaustion forecast, turn-by-turn growth curve, context bloat hotspots, persistent knowledge memory bank cataloging (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, etc.), continuous prompt token tax calculation, and real-time OS process RAM (RSS & %MEM).
 - **Safety & Security Audit**: Real-time anomaly detection for destructive shell commands, credential leaks, remote script execution (`curl | bash`), and path traversal.
 - **MCP & Skill Auditing**: Catalog local MCP server configurations and agent skills, including credential, package, integrity, and prompt injection findings.
 - **Installed Plugin Store**: Passive multi-agent plugin discovery (Antigravity, Claude Code, Gemini CLI, Cursor), bundle capability inspection (Skills, Rules, MCP, Hooks), static audit for dangerous hooks, and interactive App-Store dashboard.
@@ -122,6 +123,10 @@ To clear recorded calls and reset file offsets:
 # Session and agent performance overview (latency, failure rate, active time, tokens)
 ./chakshu stats
 ./chakshu stats --session #ab12cd34
+
+# Agent Memory Observability: analyze context window saturation, bloat hotspots & memory bank tax
+./chakshu memory
+./chakshu memory --session #ab12cd34
 
 # Security audit: inspect commands for destructive ops, .env/key leaks, reverse shells
 ./chakshu audit

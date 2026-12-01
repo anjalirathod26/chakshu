@@ -114,6 +114,7 @@ export interface SessionDetail {
   files: string[];
   risks: string[];
   credential_accesses?: CredentialAccess[];
+  memory?: SessionMemoryDetail;
 }
 
 export interface CredentialAccess {
@@ -206,6 +207,81 @@ export interface AgentProcess {
   agent: string;
   name: string;
   command: string;
+  rss_mb?: number;
+  vsz_mb?: number;
+  memory_percent?: number;
+  memory_status?: 'normal' | 'elevated' | 'leak_warning' | string;
+}
+
+export interface ContextSaturationReport {
+  model: string;
+  context_capacity_tokens: number;
+  current_context_tokens: number;
+  peak_context_tokens: number;
+  utilization_percent: number;
+  status: 'optimal' | 'elevated' | 'critical' | string;
+  turns_to_exhaustion: number;
+  compaction_events_count: number;
+  estimated_tokens: boolean;
+}
+
+export interface MemoryTrajectoryPoint {
+  step_index: number;
+  call_id: string;
+  timestamp: string;
+  tool: string;
+  turn_tokens: number;
+  cumulative_tokens: number;
+  is_spike: boolean;
+  spike_reason?: string;
+}
+
+export interface MemoryComposition {
+  tool_output_tokens: number;
+  tool_output_percent: number;
+  rules_system_tokens: number;
+  rules_system_percent: number;
+  user_prompt_tokens: number;
+  user_prompt_percent: number;
+  agent_output_tokens: number;
+  agent_output_percent: number;
+  total_tokens: number;
+}
+
+export interface MemoryBankItem {
+  id: string;
+  name: string;
+  source_path: string;
+  scope: 'workspace' | 'global' | string;
+  agent_target: string;
+  token_count: number;
+  line_count: number;
+  token_tax_per_100_turns: number;
+  last_modified: string;
+  rule_categories?: string[];
+  audit_status: 'verified' | 'flagged' | string;
+  audit_findings?: string[];
+}
+
+export interface SessionMemoryDetail {
+  session_id: string;
+  context_report: ContextSaturationReport;
+  trajectory?: MemoryTrajectoryPoint[];
+  composition?: MemoryComposition;
+  bloat_hotspots?: MemoryTrajectoryPoint[];
+  persistent_rules?: MemoryBankItem[];
+  total_rule_tokens: number;
+  total_rule_tax_usd: number;
+}
+
+export interface GlobalMemoryOverview {
+  persistent_memory_bank: MemoryBankItem[];
+  total_memory_files: number;
+  total_memory_tokens: number;
+  total_memory_tax_usd: number;
+  flagged_memory_files: number;
+  active_processes_count: number;
+  total_process_rss_mb: number;
 }
 
 export interface PluginCapabilities {

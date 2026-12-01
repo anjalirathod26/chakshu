@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"chakshu/internal/formatter"
 	"chakshu/internal/incident"
 	"chakshu/internal/mcp"
+	"chakshu/internal/memory"
 	"chakshu/internal/pidfile"
 	"chakshu/internal/plugin"
 	"chakshu/internal/skill"
@@ -62,13 +64,14 @@ type UICall struct {
 
 // UISessionDetail holds complete session deep dive data for the frontend.
 type UISessionDetail struct {
-	Summary            stats.SessionSummary     `json:"summary"`
-	Models             []stats.ModelStat        `json:"models"`
-	Tools              []stats.ToolStat         `json:"tools"`
-	Calls              []UICall                 `json:"calls"`
-	Files              []string                 `json:"files"`
-	Risks              []string                 `json:"risks"`
-	CredentialAccesses []audit.CredentialAccess `json:"credential_accesses"`
+	Summary            stats.SessionSummary        `json:"summary"`
+	Models             []stats.ModelStat           `json:"models"`
+	Tools              []stats.ToolStat            `json:"tools"`
+	Calls              []UICall                    `json:"calls"`
+	Files              []string                    `json:"files"`
+	Risks              []string                    `json:"risks"`
+	CredentialAccesses []audit.CredentialAccess    `json:"credential_accesses"`
+	Memory             *memory.SessionMemoryDetail `json:"memory,omitempty"`
 }
 
 // UIMeta describes server state so the UI can show freshness and scope.
@@ -409,9 +412,111 @@ func Handler(st *store.Store) http.Handler {
 			uiCalls = append(uiCalls, toUICall(c, now, opts))
 			credentialAccesses = append(credentialAccesses, audit.CredentialAccesses(c)...)
 		}
+
+		// Compute session memory analytics
+		cwd, _ := os.Getwd()
+		home, _ := os.UserHomeDir()
+		bank, _ := memory.DiscoverMemoryBank(cwd, home)
+		if bank == nil {
+			bank = []memory.MemoryBankItem{}
+		}
+		totalRuleTokens, ruleTax := memory.CalculateMemoryTax(bank, detail.Summary.Agent)
+		rep, traj, comp, hotspots := memory.AnalyzeSessionContext(calls, totalRuleTokens)
+		if traj == nil {
+			traj = []memory.MemoryTrajectoryPoint{}
+		}
+		if hotspots == nil {
+			hotspots = []memory.MemoryTrajectoryPoint{}
+		}
+		memDetail := &memory.SessionMemoryDetail{
+			SessionID:       queryID,
+			ContextReport:   rep,
+			Trajectory:      traj,
+			Composition:     comp,
+			BloatHotspots:   hotspots,
+			PersistentRules: bank,
+			TotalRuleTokens: totalRuleTokens,
+			TotalRuleTaxUSD: ruleTax,
+		}
+
 		writeJSON(w, UISessionDetail{
 			Summary: detail.Summary, Models: detail.Models, Tools: detail.Tools, Calls: uiCalls,
 			Files: detail.Files, Risks: detail.Risks, CredentialAccesses: credentialAccesses,
+			Memory: memDetail,
+		})
+	})
+
+	// API: agent memory analytics across sessions, persistent memory files, and processes
+	mux.HandleFunc("/api/memory", func(w http.ResponseWriter, r *http.Request) {
+		refresh(st)
+		cwd, _ := os.Getwd()
+		home, _ := os.UserHomeDir()
+		bank, _ := memory.DiscoverMemoryBank(cwd, home)
+		totalTokens, costTax := memory.CalculateMemoryTax(bank, "claude-code")
+
+		sid := r.URL.Query().Get("session")
+		if sid != "" {
+			calls, err := st.BySession(sid)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if len(calls) == 0 {
+				recent, _ := st.Recent(maxScan)
+				for _, c := range recent {
+					if formatter.MatchSessionID(sid, c.SessionID) {
+						calls = append(calls, c)
+					}
+				}
+			}
+			if bank == nil {
+				bank = []memory.MemoryBankItem{}
+			}
+			rep, traj, comp, hotspots := memory.AnalyzeSessionContext(calls, totalTokens)
+			if traj == nil {
+				traj = []memory.MemoryTrajectoryPoint{}
+			}
+			if hotspots == nil {
+				hotspots = []memory.MemoryTrajectoryPoint{}
+			}
+			writeJSON(w, memory.SessionMemoryDetail{
+				SessionID:       sid,
+				ContextReport:   rep,
+				Trajectory:      traj,
+				Composition:     comp,
+				BloatHotspots:   hotspots,
+				PersistentRules: bank,
+				TotalRuleTokens: totalTokens,
+				TotalRuleTaxUSD: costTax,
+			})
+			return
+		}
+
+		if bank == nil {
+			bank = []memory.MemoryBankItem{}
+		}
+
+		flaggedCount := 0
+		for _, item := range bank {
+			if item.AuditStatus == "flagged" {
+				flaggedCount++
+			}
+		}
+
+		procs, _ := incident.DiscoverAgentProcesses()
+		totalRSS := 0.0
+		for _, p := range procs {
+			totalRSS += p.RSSMB
+		}
+
+		writeJSON(w, memory.GlobalMemoryOverview{
+			PersistentMemoryBank: bank,
+			TotalMemoryFiles:     len(bank),
+			TotalMemoryTokens:    totalTokens,
+			TotalMemoryTaxUSD:    costTax,
+			FlaggedMemoryFiles:   flaggedCount,
+			ActiveProcessesCount: len(procs),
+			TotalProcessRSSMB:    math.Round(totalRSS*10) / 10,
 		})
 	})
 

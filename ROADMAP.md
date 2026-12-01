@@ -12,7 +12,8 @@ This document outlines the current status, planned milestones, and future direct
 - [x] Security and safety audit engine detecting destructive operations, credential leaks, and remote scripts
 - [x] Multi-step event chaining and correlation for complex security incidents
 - [x] Passive MCP server configuration auditing and Skill supply-chain hash/directive checks
-- [x] Agent process discovery (`chakshu ps`) and validated emergency process controls (`chakshu kill`)
+- [x] Agent process discovery (`chakshu ps` with real-time RSS RAM metrics) and validated emergency process controls (`chakshu kill`)
+- [x] 3-tier Agent Memory Observability (context window saturation, growth trajectory, bloat hotspots, persistent rule discovery, and token tax)
 - [x] High-performance CLI with aligned tables, unwrapped commands, and short collision-resistant session IDs
 - [x] Embedded single-binary Next.js 16 web dashboard with client-side hash routing and theme toggle
 - [x] Comprehensive agentic development guidelines, skills, and native agent configurations
