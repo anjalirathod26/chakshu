@@ -80,7 +80,7 @@ func TestHTTPProviderOpenAIAnthropicGemini(t *testing.T) {
 				payload = map[string]any{
 					"content": []map[string]string{{"text": `{"verdicts":[{"status":"PASS","score":20,"max":20,"dimension":"output_quality","explanation":"anthropic ok"}]}`}},
 				}
-			case r.URL.Query().Get("key") != "":
+			case r.Header.Get("x-goog-api-key") != "":
 				payload = map[string]any{
 					"candidates": []map[string]any{
 						{"content": map[string]any{"parts": []map[string]string{{"text": `{"verdicts":[{"status":"PARTIAL","score":12,"max":20,"dimension":"output_quality","explanation":"gemini partial"}]}`}}}},

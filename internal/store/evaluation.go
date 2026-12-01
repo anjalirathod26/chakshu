@@ -384,8 +384,6 @@ func (s *Store) RecordSkillVersion(rec SkillVersionRecord) (SkillVersionRecord, 
 		if scanErr == nil {
 			lastStr := rec.LastSeenAt.UTC().Format(time.RFC3339Nano)
 			_, _ = tx.Exec(`UPDATE skill_versions SET last_seen_at = ?, manifest_path = ? WHERE id = ?`, lastStr, rec.ManifestPath, existing.ID)
-			existing.LastSeenAt = rec.LastSeenAt
-			existing.ManifestPath = rec.ManifestPath
 			stored = existing
 			created = false
 			return nil

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,11 +145,11 @@ func TestConnection(cfg store.JudgeConfigRecord) error {
 		if err != nil {
 			return err
 		}
-		if cfg.Provider == "openai_compatible" && strings.Contains(endpoint, "localhost") {
-			// Probe Ollama /models or /api/tags quickly
-			base := strings.TrimSuffix(strings.TrimSuffix(endpoint, "/v1/chat/completions"), "/chat/completions")
+		if cfg.Provider == "openai_compatible" && isLoopbackHost(endpoint.Hostname()) {
+			// Probe local Ollama /api/tags quickly
+			probeURL := url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: "/api/tags"}
 			client := &http.Client{Timeout: 4 * time.Second}
-			resp, err := client.Get(base + "/api/tags")
+			resp, err := client.Get(probeURL.String())
 			if err == nil {
 				_ = resp.Body.Close()
 				return nil
@@ -246,41 +248,34 @@ func (p *HTTPProvider) Judge(req Request) ([]Verdict, error) {
 	return parseJudgeVerdicts(raw)
 }
 
-func (p *HTTPProvider) resolveEndpointAndKey() (string, string, error) {
+func (p *HTTPProvider) resolveEndpointAndKey() (*url.URL, string, error) {
 	key := p.Config.APIKey
 	if key == "" && p.Config.APIKeyEnv != "" {
 		key = os.Getenv(p.Config.APIKeyEnv)
 	}
-	endpoint := strings.TrimSpace(p.Config.EndpointURL)
+	rawEndpoint := strings.TrimSpace(p.Config.EndpointURL)
 	switch p.Config.Provider {
 	case "openai_compatible":
-		if endpoint == "" {
-			endpoint = "http://localhost:11434/v1/chat/completions"
-		}
-		if key == "" && !strings.Contains(endpoint, "localhost") && !strings.Contains(endpoint, "127.0.0.1") {
-			if envKey := os.Getenv("OPENAI_API_KEY"); envKey != "" {
-				key = envKey
-			} else {
-				return "", "", errors.New("API key required for remote OpenAI-compatible endpoint")
-			}
+		if rawEndpoint == "" {
+			rawEndpoint = "http://localhost:11434/v1/chat/completions"
 		}
 	case "anthropic":
-		if endpoint == "" {
-			endpoint = "https://api.anthropic.com/v1/messages"
+		if rawEndpoint == "" {
+			rawEndpoint = "https://api.anthropic.com/v1/messages"
 		}
 		if key == "" {
 			key = os.Getenv("ANTHROPIC_API_KEY")
 		}
 		if key == "" {
-			return "", "", errors.New("Anthropic API key or ANTHROPIC_API_KEY env var required")
+			return nil, "", errors.New("Anthropic API key or ANTHROPIC_API_KEY env var required")
 		}
 	case "gemini":
 		model := p.Config.Model
 		if model == "" {
 			model = "gemini-2.5-flash"
 		}
-		if endpoint == "" {
-			endpoint = fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", model)
+		if rawEndpoint == "" {
+			rawEndpoint = fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", url.PathEscape(model))
 		}
 		if key == "" {
 			key = os.Getenv("GEMINI_API_KEY")
@@ -289,16 +284,77 @@ func (p *HTTPProvider) resolveEndpointAndKey() (string, string, error) {
 			key = os.Getenv("GOOGLE_API_KEY")
 		}
 		if key == "" {
-			return "", "", errors.New("Gemini API key or GEMINI_API_KEY env var required")
+			return nil, "", errors.New("Gemini API key or GEMINI_API_KEY env var required")
 		}
 	}
-	return endpoint, key, nil
+
+	parsed, err := validateJudgeEndpoint(rawEndpoint)
+	if err != nil {
+		return nil, "", err
+	}
+
+	if p.Config.Provider == "openai_compatible" && key == "" && !isLoopbackHost(parsed.Hostname()) {
+		if envKey := os.Getenv("OPENAI_API_KEY"); envKey != "" {
+			key = envKey
+		} else {
+			return nil, "", errors.New("API key required for remote OpenAI-compatible endpoint")
+		}
+	}
+	return parsed, key, nil
 }
 
-func (p *HTTPProvider) callAPI(ctx context.Context, endpoint, apiKey, prompt string) (string, error) {
+func validateJudgeEndpoint(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid endpoint URL: %w", err)
+	}
+	if u.User != nil {
+		return nil, errors.New("endpoint URL must not contain user credentials")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return nil, errors.New("endpoint URL must include a host")
+	}
+	loopback := isLoopbackHost(host)
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !loopback {
+			return nil, errors.New("non-localhost judge endpoints must use https")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
+	}
+	if !loopback {
+		if ip := net.ParseIP(host); ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
+			return nil, errors.New("private or link-local IP addresses are not allowed for remote judge endpoints")
+		}
+	}
+	clean := &url.URL{
+		Scheme:   u.Scheme,
+		Host:     u.Host,
+		Path:     u.Path,
+		RawQuery: u.RawQuery,
+	}
+	return clean, nil
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+func (p *HTTPProvider) callAPI(ctx context.Context, endpoint *url.URL, apiKey, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
+	targetURL := endpoint.String()
 	var bodyBytes []byte
 	var req *http.Request
 	var err error
@@ -315,7 +371,7 @@ func (p *HTTPProvider) callAPI(ctx context.Context, endpoint, apiKey, prompt str
 			"messages":   []map[string]string{{"role": "user", "content": prompt}},
 		}
 		bodyBytes, _ = json.Marshal(payload)
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
 		if err == nil {
 			req.Header.Set("x-api-key", apiKey)
 			req.Header.Set("anthropic-version", "2023-06-01")
@@ -328,11 +384,10 @@ func (p *HTTPProvider) callAPI(ctx context.Context, endpoint, apiKey, prompt str
 			},
 		}
 		bodyBytes, _ = json.Marshal(payload)
-		sep := "?"
-		if strings.Contains(endpoint, "?") {
-			sep = "&"
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
+		if err == nil && apiKey != "" {
+			req.Header.Set("x-goog-api-key", apiKey)
 		}
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint+sep+"key="+apiKey, bytes.NewReader(bodyBytes))
 
 	default: // openai_compatible (Ollama / OpenAI)
 		model := p.Config.Model
@@ -348,7 +403,7 @@ func (p *HTTPProvider) callAPI(ctx context.Context, endpoint, apiKey, prompt str
 			},
 		}
 		bodyBytes, _ = json.Marshal(payload)
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
 		if err == nil && apiKey != "" {
 			req.Header.Set("Authorization", "Bearer "+apiKey)
 		}

@@ -21,7 +21,7 @@ import {
   compareEvaluations,
   fetchSkillVersions,
 } from '../../lib/api';
-import { formatDuration, formatDateTime } from '../../lib/format';
+import { formatDuration } from '../../lib/format';
 import {
   Play,
   Link2,
