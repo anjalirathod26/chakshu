@@ -115,6 +115,43 @@ CREATE TABLE IF NOT EXISTS plugin_inventory (
   sha256_hash TEXT,
   discovered_at TEXT,
   last_seen_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS approval_events (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL DEFAULT '',
+  agent_name TEXT NOT NULL DEFAULT '',
+  model_name TEXT NOT NULL DEFAULT '',
+  approval_type TEXT NOT NULL DEFAULT 'UNKNOWN',
+  action_category TEXT NOT NULL DEFAULT 'UNKNOWN',
+  tool_name TEXT NOT NULL DEFAULT '',
+  requested_action TEXT NOT NULL DEFAULT '',
+  redacted_arguments TEXT NOT NULL DEFAULT '',
+  target_resource TEXT NOT NULL DEFAULT '',
+  permission_mode TEXT NOT NULL DEFAULT '',
+  risk_level TEXT NOT NULL DEFAULT 'INFO',
+  risk_reasons TEXT NOT NULL DEFAULT '[]',
+  approval_reason TEXT NOT NULL DEFAULT '',
+  policy_reference TEXT NOT NULL DEFAULT '',
+  lifecycle_status TEXT NOT NULL DEFAULT 'REQUESTED',
+  decision TEXT NOT NULL DEFAULT 'PENDING',
+  decision_source TEXT NOT NULL DEFAULT 'UNAVAILABLE',
+  requested_at TEXT NOT NULL DEFAULT '',
+  decided_at TEXT NOT NULL DEFAULT '',
+  executed_at TEXT NOT NULL DEFAULT '',
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  execution_status TEXT NOT NULL DEFAULT 'PENDING',
+  related_event_id TEXT NOT NULL DEFAULT '',
+  related_tool_call_id TEXT NOT NULL DEFAULT '',
+  request_id TEXT NOT NULL DEFAULT '',
+  evidence_source TEXT NOT NULL DEFAULT '',
+  evidence_type TEXT NOT NULL DEFAULT 'CONFIRMED',
+  raw_evidence TEXT NOT NULL DEFAULT '',
+  cwd TEXT NOT NULL DEFAULT '',
+  source_path TEXT NOT NULL DEFAULT '',
+  transitions TEXT NOT NULL DEFAULT '[]',
+  metadata TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL DEFAULT ''
 );`
 
 	ddlIndices = `
@@ -128,7 +165,17 @@ CREATE INDEX IF NOT EXISTS idx_sec_events_ts ON security_events(timestamp);
 CREATE INDEX IF NOT EXISTS idx_incidents_session ON incidents(session_id);
 CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents(severity);
 CREATE INDEX IF NOT EXISTS idx_plugins_agent ON plugin_inventory(agent);
-CREATE INDEX IF NOT EXISTS idx_plugins_trust ON plugin_inventory(trust_status);`
+CREATE INDEX IF NOT EXISTS idx_plugins_trust ON plugin_inventory(trust_status);
+CREATE INDEX IF NOT EXISTS idx_approvals_session ON approval_events(session_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_agent ON approval_events(agent_name);
+CREATE INDEX IF NOT EXISTS idx_approvals_category ON approval_events(action_category);
+CREATE INDEX IF NOT EXISTS idx_approvals_risk ON approval_events(risk_level);
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_events(lifecycle_status);
+CREATE INDEX IF NOT EXISTS idx_approvals_decision ON approval_events(decision);
+CREATE INDEX IF NOT EXISTS idx_approvals_tool ON approval_events(tool_name);
+CREATE INDEX IF NOT EXISTS idx_approvals_requested_at ON approval_events(requested_at);
+CREATE INDEX IF NOT EXISTS idx_approvals_call_id ON approval_events(related_tool_call_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_request_id ON approval_events(request_id);`
 )
 
 // Standard SQL queries for tool calls.
@@ -343,4 +390,60 @@ SELECT id, plugin_name, display_name, version, author, description, agent,
 	mcp_servers_count, rules_count, hooks_count, COALESCE(capabilities, ''),
 	findings_count, COALESCE(findings, ''), sha256_hash, discovered_at, last_seen_at
 FROM plugin_inventory WHERE id = ?;`
+)
+
+// Standard SQL queries for human approval events.
+const (
+	queryApprovalColumns = `id, session_id, agent_name, model_name, approval_type, action_category, tool_name, requested_action, redacted_arguments, target_resource, permission_mode, risk_level, risk_reasons, approval_reason, policy_reference, lifecycle_status, decision, decision_source, requested_at, decided_at, executed_at, latency_ms, execution_status, related_event_id, related_tool_call_id, request_id, evidence_source, evidence_type, raw_evidence, cwd, source_path, transitions, metadata`
+
+	queryUpsertApprovalEvent = `
+INSERT INTO approval_events (
+	id, session_id, agent_name, model_name, approval_type, action_category,
+	tool_name, requested_action, redacted_arguments, target_resource, permission_mode,
+	risk_level, risk_reasons, approval_reason, policy_reference, lifecycle_status,
+	decision, decision_source, requested_at, decided_at, executed_at, latency_ms,
+	execution_status, related_event_id, related_tool_call_id, request_id,
+	evidence_source, evidence_type, raw_evidence, cwd, source_path,
+	transitions, metadata, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	session_id = CASE WHEN excluded.session_id != '' THEN excluded.session_id ELSE approval_events.session_id END,
+	agent_name = CASE WHEN excluded.agent_name != '' THEN excluded.agent_name ELSE approval_events.agent_name END,
+	model_name = CASE WHEN excluded.model_name != '' THEN excluded.model_name ELSE approval_events.model_name END,
+	approval_type = CASE WHEN excluded.approval_type != '' AND excluded.approval_type != 'UNKNOWN' THEN excluded.approval_type ELSE approval_events.approval_type END,
+	action_category = CASE WHEN excluded.action_category != '' AND excluded.action_category != 'UNKNOWN' THEN excluded.action_category ELSE approval_events.action_category END,
+	tool_name = CASE WHEN excluded.tool_name != '' THEN excluded.tool_name ELSE approval_events.tool_name END,
+	requested_action = CASE WHEN excluded.requested_action != '' THEN excluded.requested_action ELSE approval_events.requested_action END,
+	redacted_arguments = CASE WHEN excluded.redacted_arguments != '' THEN excluded.redacted_arguments ELSE approval_events.redacted_arguments END,
+	target_resource = CASE WHEN excluded.target_resource != '' THEN excluded.target_resource ELSE approval_events.target_resource END,
+	permission_mode = CASE WHEN excluded.permission_mode != '' THEN excluded.permission_mode ELSE approval_events.permission_mode END,
+	risk_level = CASE WHEN excluded.risk_level != '' THEN excluded.risk_level ELSE approval_events.risk_level END,
+	risk_reasons = CASE WHEN excluded.risk_reasons != '[]' AND excluded.risk_reasons != '' THEN excluded.risk_reasons ELSE approval_events.risk_reasons END,
+	approval_reason = CASE WHEN excluded.approval_reason != '' THEN excluded.approval_reason ELSE approval_events.approval_reason END,
+	policy_reference = CASE WHEN excluded.policy_reference != '' THEN excluded.policy_reference ELSE approval_events.policy_reference END,
+	lifecycle_status = CASE WHEN excluded.lifecycle_status != '' AND excluded.lifecycle_status != 'REQUESTED' THEN excluded.lifecycle_status ELSE approval_events.lifecycle_status END,
+	decision = CASE WHEN excluded.decision != '' AND excluded.decision != 'PENDING' AND excluded.decision != 'UNKNOWN' THEN excluded.decision ELSE approval_events.decision END,
+	decision_source = CASE WHEN excluded.decision_source != '' AND excluded.decision_source != 'UNAVAILABLE' THEN excluded.decision_source ELSE approval_events.decision_source END,
+	requested_at = CASE WHEN approval_events.requested_at = '' AND excluded.requested_at != '' THEN excluded.requested_at ELSE approval_events.requested_at END,
+	decided_at = CASE WHEN excluded.decided_at != '' THEN excluded.decided_at ELSE approval_events.decided_at END,
+	executed_at = CASE WHEN excluded.executed_at != '' THEN excluded.executed_at ELSE approval_events.executed_at END,
+	latency_ms = CASE WHEN excluded.latency_ms > 0 THEN excluded.latency_ms ELSE approval_events.latency_ms END,
+	execution_status = CASE WHEN excluded.execution_status != '' AND excluded.execution_status != 'PENDING' AND excluded.execution_status != 'UNKNOWN' THEN excluded.execution_status ELSE approval_events.execution_status END,
+	related_event_id = CASE WHEN excluded.related_event_id != '' THEN excluded.related_event_id ELSE approval_events.related_event_id END,
+	related_tool_call_id = CASE WHEN excluded.related_tool_call_id != '' THEN excluded.related_tool_call_id ELSE approval_events.related_tool_call_id END,
+	request_id = CASE WHEN excluded.request_id != '' THEN excluded.request_id ELSE approval_events.request_id END,
+	evidence_source = CASE WHEN excluded.evidence_source != '' THEN excluded.evidence_source ELSE approval_events.evidence_source END,
+	evidence_type = CASE WHEN excluded.evidence_type = 'CONFIRMED' THEN 'CONFIRMED' ELSE approval_events.evidence_type END,
+	raw_evidence = CASE WHEN excluded.raw_evidence != '' THEN excluded.raw_evidence ELSE approval_events.raw_evidence END,
+	cwd = CASE WHEN excluded.cwd != '' THEN excluded.cwd ELSE approval_events.cwd END,
+	source_path = CASE WHEN excluded.source_path != '' THEN excluded.source_path ELSE approval_events.source_path END,
+	transitions = CASE WHEN excluded.transitions != '[]' AND excluded.transitions != '' THEN excluded.transitions ELSE approval_events.transitions END,
+	metadata = CASE WHEN excluded.metadata != '{}' AND excluded.metadata != '' THEN excluded.metadata ELSE approval_events.metadata END,
+	updated_at = excluded.updated_at;`
+
+	queryGetApprovalByID = `SELECT ` + queryApprovalColumns + ` FROM approval_events WHERE id = ?`
+
+	queryApprovalsBySession = `SELECT ` + queryApprovalColumns + ` FROM approval_events WHERE session_id = ? OR session_id LIKE ? ORDER BY requested_at ASC, rowid ASC`
+
+	queryDeleteAllApprovals = `DELETE FROM approval_events WHERE 1=1`
 )

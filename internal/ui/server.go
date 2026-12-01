@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"chakshu/internal/adapter"
+	"chakshu/internal/approval"
 	"chakshu/internal/audit"
 	"chakshu/internal/event"
 	"chakshu/internal/formatter"
@@ -72,6 +73,8 @@ type UISessionDetail struct {
 	Risks              []string                    `json:"risks"`
 	CredentialAccesses []audit.CredentialAccess    `json:"credential_accesses"`
 	Memory             *memory.SessionMemoryDetail `json:"memory,omitempty"`
+	ApprovalsSummary   *approval.ApprovalSummary   `json:"approvals_summary,omitempty"`
+	ApprovalsCount     int                         `json:"approvals_count"`
 }
 
 // UIMeta describes server state so the UI can show freshness and scope.
@@ -220,6 +223,7 @@ func Handler(st *store.Store) http.Handler {
 	// API: force rescan transcripts immediately
 	mux.HandleFunc("/api/refresh", func(w http.ResponseWriter, r *http.Request) {
 		watcher.ScanAll(st)
+		watcher.BackfillTrackedApprovals(st)
 		writeJSON(w, map[string]any{"status": "ok", "scanned_at": time.Now().UTC().Format(time.RFC3339Nano)})
 	})
 
@@ -439,10 +443,14 @@ func Handler(st *store.Store) http.Handler {
 			TotalRuleTaxUSD: ruleTax,
 		}
 
+		ensureApprovalsBackfilled(st, false)
+		sessionApprovals, _ := st.ApprovalsBySession(detail.Summary.SessionID)
+		apprSummary := approval.ComputeSummary(sessionApprovals)
+
 		writeJSON(w, UISessionDetail{
 			Summary: detail.Summary, Models: detail.Models, Tools: detail.Tools, Calls: uiCalls,
 			Files: detail.Files, Risks: detail.Risks, CredentialAccesses: credentialAccesses,
-			Memory: memDetail,
+			Memory: memDetail, ApprovalsSummary: &apprSummary, ApprovalsCount: len(sessionApprovals),
 		})
 	})
 
@@ -757,6 +765,8 @@ func Handler(st *store.Store) http.Handler {
 		})
 	})
 
+	registerApprovalRoutes(mux, st)
+
 	return mux
 }
 
@@ -769,10 +779,13 @@ func Start(st *store.Store, host string, port int) error {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		watcher.ScanAll(st)
+		watcher.BackfillTrackedApprovals(st)
 		watching.Store(true)
 		for _, ad := range adapter.All() {
 			go watcher.Run(ctx, st, ad, 2*time.Second)
 		}
+	} else {
+		watcher.BackfillTrackedApprovals(st)
 	}
 
 	server := &http.Server{

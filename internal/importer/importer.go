@@ -2,12 +2,14 @@ package importer
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"chakshu/internal/adapter"
+	"chakshu/internal/approval"
 	"chakshu/internal/event"
 	"chakshu/internal/store"
 )
@@ -58,6 +60,23 @@ func ImportPath(st *store.Store, root string, targetAgent string) (ImportStats, 
 		}
 		defer f.Close()
 
+		sessionID := ""
+		if s, ok := matchedAdapter.(interface{ SessionID(string) string }); ok {
+			sessionID = s.SessionID(path)
+		}
+		var existingApprovals []event.ApprovalEvent
+		var existingCalls []event.ToolCall
+		if sessionID != "" {
+			existingApprovals, _ = st.ApprovalsBySession(sessionID)
+			existingCalls, _ = st.BySession(sessionID)
+		}
+		correlator := approval.NewCorrelator(existingApprovals, nil)
+		correlator.SeedToolCalls(existingCalls)
+		extractCtx := approval.ExtractContext{
+			SessionID:  sessionID,
+			SourcePath: path,
+		}
+
 		reader := bufio.NewReader(f)
 		var calls []event.ToolCall
 		var offset int64
@@ -66,13 +85,9 @@ func ImportPath(st *store.Store, root string, targetAgent string) (ImportStats, 
 			line, err := reader.ReadBytes('\n')
 			offset += int64(len(line))
 			if len(line) > 0 {
-				parsed := matchedAdapter.Parse(line)
+				trimmed := bytes.TrimSpace(line)
+				parsed := matchedAdapter.Parse(trimmed)
 				if len(parsed) > 0 {
-					// Ensure Source and SessionID are populated if available
-					sessionID := ""
-					if s, ok := matchedAdapter.(interface{ SessionID(string) string }); ok {
-						sessionID = s.SessionID(path)
-					}
 					for i := range parsed {
 						parsed[i].Source = path
 						if parsed[i].SessionID == "" {
@@ -84,6 +99,9 @@ func ImportPath(st *store.Store, root string, targetAgent string) (ImportStats, 
 					}
 					calls = append(calls, parsed...)
 				}
+				for _, sig := range approval.ExtractLine(matchedAdapter.Name(), trimmed, extractCtx) {
+					correlator.Process(sig)
+				}
 			}
 			if err == io.EOF {
 				break
@@ -93,8 +111,9 @@ func ImportPath(st *store.Store, root string, targetAgent string) (ImportStats, 
 			}
 		}
 
-		if len(calls) > 0 {
-			if err := st.Commit(path, calls, offset); err != nil {
+		approvals := correlator.Finalize()
+		if len(calls) > 0 || len(approvals) > 0 {
+			if err := st.CommitWithApprovals(path, calls, approvals, offset); err != nil {
 				return err
 			}
 			stats.CallsImported += len(calls)

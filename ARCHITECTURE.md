@@ -64,7 +64,7 @@ flowchart TD
 
 ### 3. Store (`internal/store`)
 - Implemented with pure Go SQLite (`modernc.org/sqlite`), eliminating CGO dependencies and enabling seamless cross-compilation.
-- Stores normalized `ToolCall`, `SecurityEvent`, `Incident`, `MCPServerRecord`, `SkillRecord`, `PluginRecord`, and `files` offsets.
+- Stores normalized `ToolCall`, `ApprovalEvent`, `SecurityEvent`, `Incident`, `MCPServerRecord`, `SkillRecord`, `PluginRecord`, and `files` offsets.
 - Automatically executes migrations on startup to ensure backwards and forwards schema compatibility.
 
 ### 4. Security & Audit Engine (`internal/audit`)
@@ -82,9 +82,9 @@ flowchart TD
 
 ### 6. Embedded Web UI (`internal/ui` & `web/`)
 - Modern Next.js 16 (React 19 + TypeScript) dashboard statically compiled and embedded into the Go binary using `embed.FS`.
-- Communicates with local REST endpoints (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/processes`, `/api/memory`, `/api/meta`).
-- Client-side hash routing (`#/sessions/:id/:subtab`, `#/calls`, `#/audit`, `#/plugins`) ensuring robust page refreshes on static servers.
-- Features deep-dive session subtabs: Execution Trace, Performance & Tokens, Touched Files & Safety, Secret Variables, and Context & Memory Analytics.
+- Communicates with local REST endpoints (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/sessions/{sessionId}/approvals`, `/api/approvals`, `/api/approvals/{approvalId}`, `/api/analytics/approvals`, `/api/analytics/approvals/agents`, `/api/analytics/approvals/tools`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/processes`, `/api/memory`, `/api/meta`).
+- Client-side hash routing (`#/sessions/:id/:subtab`, `#/calls`, `#/approvals`, `#/audit`, `#/plugins`) ensuring robust page refreshes on static servers.
+- Features deep-dive session subtabs: Execution Trace, Performance & Tokens, Touched Files & Safety, Secret Variables, Context & Memory Analytics, and Human Approvals.
 - Automatic polling suspension when browser tab is inactive (Pause-on-Blur).
 
 ### 7. Plugin Engine & Discovery Catalog (`internal/plugin`)
@@ -105,6 +105,14 @@ flowchart TD
   - **Persistent Knowledge Memory Bank:** Passively discovers workspace and user-level instruction artifacts (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.gemini/rules/*.md`, `copilot-instructions.md`), categorizing rules and computing exact token weights.
   - **Token Tax Calculator:** Evaluates continuous prompt overhead and dollar cost ($/100 turns) incurred by injecting static rules into prompts.
   - **Memory Security & Conflict Auditor:** Audits persistent memory files for prompt injection directives, command execution risks, credential leaks, and cross-memory configuration conflicts.
+
+### 9. Human Approval & Intervention Tracking Engine (`internal/approval`)
+- Passively observes human-in-the-loop permission prompts, decisions, and post-decision outcomes from agent transcripts without intercepting or blocking execution.
+- **Extensible Agent Extractors (`extractor.go`, `codex.go`, `claudecode.go`, `gemini.go`):** Separate parsers for Codex, Claude Code, and Gemini CLI / Antigravity registered through `ApprovalExtractor`.
+- **Correlation Engine (`correlator.go`):** Correlates request, decision, execution, and session-abort signals using exact `RequestID` and `ToolCallID` matching; handles simultaneous requests, repeated requests, out-of-order ingestion, missing decisions, and incremental watcher appends while preventing duplicate ingestion and ambiguous guessing.
+- **Independent Risk Classification (`risk.go`):** Evaluates inherent risk (`INFO`–`CRITICAL`) across Terminal/Shell, Filesystem, Git, MCP/Tools, Network, Infrastructure/Database, and Agent Permissions completely independently of the human decision.
+- **Pre-Persistence Redaction (`redact.go`):** Redacts API keys, tokens, credentials, URL passwords, and sensitive JSON fields before writing to SQLite (`approval_events`) or serving APIs.
+- **Cross-Session Analytics (`analytics.go`):** Computes approval/rejection rates, average & P95 latency, agent intelligence, tool & MCP hotspots, repeated requests, and security intelligence (high-risk approvals, escalations, and unusual patterns).
 
 ---
 

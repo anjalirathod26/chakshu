@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { SessionDetail as SessionDetailType } from '../lib/types';
 import { TraceList } from './TraceList';
 import { MemoryDetailView } from './MemoryDetailView';
+import { SessionApprovalsView } from './SessionApprovalsView';
 import {
   formatDuration,
   formatTokens,
@@ -35,18 +36,21 @@ import {
   EyeOff,
   Layers,
   Brain,
+  UserCheck,
 } from 'lucide-react';
 
 interface SessionDetailProps {
   detail: SessionDetailType | null;
   currentSubTab: SessionSubTab;
   onSubTabChange: (tab: SessionSubTab) => void;
+  refreshTick?: number;
 }
 
 export const SessionDetail: React.FC<SessionDetailProps> = ({
   detail,
   currentSubTab,
   onSubTabChange,
+  refreshTick = 0,
 }) => {
   const [copiedUUID, setCopiedUUID] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -254,6 +258,13 @@ export const SessionDetail: React.FC<SessionDetailProps> = ({
           >
             <Brain size={13} />
             <span>Context & Memory {detail?.memory?.context_report?.utilization_percent ? `(${detail.memory.context_report.utilization_percent}%)` : ''}</span>
+          </button>
+          <button
+            className={`subtab-button ${currentSubTab === 'approvals' ? 'active' : ''}`}
+            onClick={() => onSubTabChange('approvals')}
+          >
+            <UserCheck size={13} />
+            <span>Approvals ({detail?.approvals_count ?? 0})</span>
           </button>
         </div>
       </div>
@@ -619,6 +630,11 @@ export const SessionDetail: React.FC<SessionDetailProps> = ({
           agent={summary.agent}
           primaryModel={primaryModel}
         />
+      )}
+
+      {/* Subtab 6: Human Approvals */}
+      {currentSubTab === 'approvals' && (
+        <SessionApprovalsView sessionId={summary.session_id} refreshTick={refreshTick} />
       )}
     </div>
   );

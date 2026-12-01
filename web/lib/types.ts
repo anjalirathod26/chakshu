@@ -115,6 +115,8 @@ export interface SessionDetail {
   risks: string[];
   credential_accesses?: CredentialAccess[];
   memory?: SessionMemoryDetail;
+  approvals_summary?: ApprovalSummary;
+  approvals_count?: number;
 }
 
 export interface CredentialAccess {
@@ -313,4 +315,216 @@ export interface PluginRecord {
   sha256_hash: string;
   discovered_at: string;
   last_seen_at: string;
+}
+
+export type ApprovalRiskLevel = 'INFO' | 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | string;
+export type ApprovalLifecycleStatus =
+  | 'REQUESTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELLED'
+  | 'TIMED_OUT'
+  | 'EXPIRED'
+  | 'UNKNOWN'
+  | string;
+export type HumanDecision =
+  | 'APPROVED'
+  | 'APPROVED_ALWAYS'
+  | 'REJECTED'
+  | 'CANCELLED'
+  | 'TIMED_OUT'
+  | 'EXPIRED'
+  | 'PENDING'
+  | 'UNKNOWN'
+  | string;
+
+export interface LifecycleTransition {
+  from_status?: string;
+  to_status: string;
+  timestamp: string;
+  source?: string;
+  note?: string;
+}
+
+export interface ApprovalEvent {
+  id: string;
+  session_id: string;
+  agent_name: string;
+  model_name?: string;
+  approval_type: string;
+  action_category: string;
+  tool_name: string;
+  requested_action: string;
+  redacted_arguments?: string;
+  target_resource?: string;
+  permission_mode?: string;
+  risk_level: ApprovalRiskLevel;
+  risk_reasons?: string[];
+  approval_reason?: string;
+  policy_reference?: string;
+  lifecycle_status: ApprovalLifecycleStatus;
+  decision: HumanDecision;
+  decision_source: string;
+  requested_at: string;
+  decided_at?: string;
+  executed_at?: string;
+  latency_ms?: number;
+  execution_status: string;
+  related_event_id?: string;
+  related_tool_call_id?: string;
+  request_id?: string;
+  evidence_source: string;
+  evidence_type: 'CONFIRMED' | 'INFERRED' | string;
+  raw_evidence?: string;
+  cwd?: string;
+  source_path?: string;
+  transitions?: LifecycleTransition[];
+  metadata?: Record<string, any>;
+}
+
+export interface ApprovalSummary {
+  total_requests: number;
+  approved: number;
+  approved_always: number;
+  rejected: number;
+  pending: number;
+  cancelled: number;
+  timed_out: number;
+  expired: number;
+  unknown: number;
+  confirmed_count: number;
+  inferred_count: number;
+  approval_rate: number;
+  rejection_rate: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  high_risk_approved: number;
+  high_risk_rejected: number;
+  escalation_count: number;
+}
+
+export interface ApprovalListResponse {
+  items: ApprovalEvent[];
+  total: number;
+  has_more: boolean;
+  summary: ApprovalSummary;
+}
+
+export interface SessionApprovalsResponse {
+  session_id: string;
+  summary: ApprovalSummary;
+  approvals: ApprovalEvent[];
+}
+
+export interface RiskReport {
+  level: string;
+  category: string;
+  description: string;
+}
+
+export interface ApprovalDetailResponse {
+  approval: ApprovalEvent;
+  short_session_id: string;
+  related_tool_call?: UICall;
+  related_security_findings: RiskReport[];
+  related_credentials: CredentialAccess[];
+}
+
+export interface ActionCount {
+  action: string;
+  tool_name?: string;
+  category?: string;
+  risk_level?: string;
+  count: number;
+}
+
+export interface AgentApprovalIntel {
+  agent_name: string;
+  total_requests: number;
+  approved: number;
+  rejected: number;
+  pending: number;
+  other: number;
+  approval_rate: number;
+  rejection_rate: number;
+  avg_latency_ms: number;
+  high_risk_approved: number;
+  top_approved: ActionCount[];
+  top_rejected: ActionCount[];
+}
+
+export interface ToolApprovalStat {
+  tool_name: string;
+  category: string;
+  is_mcp: boolean;
+  total_requests: number;
+  approved: number;
+  rejected: number;
+  pending: number;
+  approval_rate: number;
+  avg_latency_ms: number;
+}
+
+export interface RepeatedRequestStat {
+  tool_name: string;
+  action: string;
+  category: string;
+  count: number;
+  approved_count: number;
+  rejected_count: number;
+  sessions_count: number;
+}
+
+export interface ToolIntelligence {
+  top_tools: ToolApprovalStat[];
+  mcp_tools: ToolApprovalStat[];
+  top_shell_commands: ActionCount[];
+  repeated_requests: RepeatedRequestStat[];
+}
+
+export interface UnusualApprovalPattern {
+  type: string;
+  severity: string;
+  title: string;
+  description: string;
+  count: number;
+  session_id?: string;
+}
+
+export interface SecurityApprovalIntel {
+  high_risk_approved: number;
+  critical_risk_approved: number;
+  high_risk_rejected: number;
+  critical_risk_rejected: number;
+  permission_escalation_count: number;
+  escalation_rate: number;
+  by_risk_level: Record<string, number>;
+  by_category: Record<string, number>;
+  unusual_patterns: UnusualApprovalPattern[];
+}
+
+export interface GlobalApprovalAnalytics {
+  summary: ApprovalSummary;
+  agents: AgentApprovalIntel[];
+  tools: ToolIntelligence;
+  security: SecurityApprovalIntel;
+  projects: string[];
+}
+
+export interface ApprovalFilterParams {
+  session?: string;
+  agent?: string;
+  category?: string;
+  decision?: string;
+  status?: string;
+  risk?: string;
+  tool?: string;
+  project?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  sort?: string;
+  order?: 'asc' | 'desc';
+  limit?: number;
+  offset?: number;
 }

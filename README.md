@@ -47,6 +47,7 @@ Chakshu records and audits this in one secure, local place.
 - **Execution Trace**: Step-by-step accordion with duration badges, model tags, exit codes, unwrapped command previews, and one-click copy for payloads and terminal outputs.
 - **Token & Cost Intelligence**: Measures real `input_tokens` and `output_tokens` directly from assistant API logs, displaying prompt vs completion breakdown, API-measured vs estimated badges, and model-specific API pricing.
 - **Agent Memory Analytics**: Comprehensive 3-tier memory observability: working context window saturation gauge, remaining turns to exhaustion forecast, turn-by-turn growth curve, context bloat hotspots, persistent knowledge memory bank cataloging (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, etc.), continuous prompt token tax calculation, and real-time OS process RAM (RSS & %MEM).
+- **Human Approval & Intervention Tracking**: Passive observability into when agents request permission, what operation requires approval, why permission is required, human decisions & approval latency, post-decision execution outcomes, independent risk classification, session-level approval timelines, and cross-session approval analytics. See [Approval Tracking Docs](docs/APPROVAL_TRACKING.md).
 - **Safety & Security Audit**: Real-time anomaly detection for destructive shell commands, credential leaks, remote script execution (`curl | bash`), and path traversal.
 - **MCP & Skill Auditing**: Catalog local MCP server configurations and agent skills, including credential, package, integrity, and prompt injection findings.
 - **Installed Plugin Store**: Passive multi-agent plugin discovery (Antigravity, Claude Code, Gemini CLI, Cursor), bundle capability inspection (Skills, Rules, MCP, Hooks), static audit for dangerous hooks, and interactive App-Store dashboard.
@@ -128,6 +129,10 @@ To clear recorded calls and reset file offsets:
 ./chakshu memory
 ./chakshu memory --session #ab12cd34
 
+# Human Approval & Intervention Tracking: inspect permission requests, human decisions & risk levels
+./chakshu approvals
+./chakshu approvals --session #ab12cd34 --risk HIGH
+
 # Security audit: inspect commands for destructive ops, .env/key leaks, reverse shells
 ./chakshu audit
 ./chakshu audit --level high
@@ -204,6 +209,7 @@ npm run build      # compiles static export to web/out and copies to internal/ui
 cmd/chakshu/          CLI entry point (daemon, stop, count, logs, tail, stats, audit, import, export, ui)
 internal/
   ├── adapter/        per-agent transcript parsers (Codex, Claude Code, Gemini CLI)
+  ├── approval/       passive approval extraction, correlation engine, risk classification & analytics
   ├── audit/          security and safety risk detection and event chaining
   ├── incident/       incident lifecycle, agent process discovery, and kill switch
   ├── mcp/            local MCP configuration discovery and auditing
@@ -256,6 +262,7 @@ web/                  Next.js + TypeScript + Tailwind web dashboard
 ## Documentation & Community
 
 - [Architecture & Internals](ARCHITECTURE.md)
+- [Human Approval & Intervention Tracking](docs/APPROVAL_TRACKING.md)
 - [Agentic Development Standards](AGENTS.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)

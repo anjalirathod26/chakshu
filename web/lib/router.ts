@@ -1,7 +1,7 @@
 'use client';
 
-export type MainView = 'sessions' | 'calls' | 'audit' | 'plugins';
-export type SessionSubTab = 'trace' | 'metrics' | 'files' | 'security' | 'memory';
+export type MainView = 'sessions' | 'calls' | 'approvals' | 'audit' | 'plugins';
+export type SessionSubTab = 'trace' | 'metrics' | 'files' | 'security' | 'memory' | 'approvals';
 
 export interface RouteState {
   view: MainView;
@@ -21,6 +21,9 @@ export function parseHash(hashStr: string): RouteState {
   if (primary === 'calls') {
     return { view: 'calls' };
   }
+  if (primary === 'approvals') {
+    return { view: 'approvals' };
+  }
   if (primary === 'audit') {
     return { view: 'audit' };
   }
@@ -31,7 +34,14 @@ export function parseHash(hashStr: string): RouteState {
     const sessionId = parts[1];
     const subtabRaw = parts[2];
     let subtab: SessionSubTab = 'trace';
-    if (subtabRaw === 'metrics' || subtabRaw === 'files' || subtabRaw === 'security' || subtabRaw === 'trace' || subtabRaw === 'memory') {
+    if (
+      subtabRaw === 'metrics' ||
+      subtabRaw === 'files' ||
+      subtabRaw === 'security' ||
+      subtabRaw === 'trace' ||
+      subtabRaw === 'memory' ||
+      subtabRaw === 'approvals'
+    ) {
       subtab = subtabRaw;
     }
     return { view: 'sessions', sessionId, subtab };
@@ -43,6 +53,9 @@ export function parseHash(hashStr: string): RouteState {
 export function formatHash(state: RouteState): string {
   if (state.view === 'calls') {
     return '#/calls';
+  }
+  if (state.view === 'approvals') {
+    return '#/approvals';
   }
   if (state.view === 'audit') {
     return '#/audit';

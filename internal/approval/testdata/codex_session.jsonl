@@ -1,0 +1,19 @@
+{"type":"session_meta","timestamp":"2026-12-01T10:00:00.000Z","payload":{"id":"codex-sess-0001","cwd":"/workspace/demo-app","approval_policy":"on-request","sandbox_policy":{"mode":"workspace-write"},"model":"gpt-5-codex"}}
+{"type":"response_item","timestamp":"2026-12-01T10:00:01.000Z","payload":{"type":"custom_tool_call","call_id":"call-normal-1","name":"exec","input":"ls -la"}}
+{"type":"response_item","timestamp":"2026-12-01T10:00:01.200Z","payload":{"type":"custom_tool_call_output","call_id":"call-normal-1","output":"README.md","exit_code":0}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:05.000Z","payload":{"type":"exec_approval_request","request_id":"req-1","call_id":"call-git-1","command":["git","push","origin","feature/approvals"],"cwd":"/workspace/demo-app","reason":"Network git push requires approval"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:07.500Z","payload":{"type":"exec_approval_decision","request_id":"req-1","call_id":"call-git-1","decision":"approved"}}
+{"type":"response_item","timestamp":"2026-12-01T10:00:08.000Z","payload":{"type":"custom_tool_call_output","call_id":"call-git-1","output":"Everything up-to-date","exit_code":0}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:10.000Z","payload":{"type":"exec_approval_request","request_id":"req-2","call_id":"call-del-1","command":["rm","-rf","/workspace/demo-app/.env"],"cwd":"/workspace/demo-app","reason":"Destructive file deletion"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:12.000Z","payload":{"type":"exec_approval_decision","request_id":"req-2","call_id":"call-del-1","decision":"denied"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:15.000Z","payload":{"type":"exec_approval_request","request_id":"req-3","call_id":"call-tf-1","command":["terraform","destroy","-auto-approve"],"cwd":"/workspace/demo-app","reason":"Infrastructure teardown"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:15.500Z","payload":{"type":"exec_approval_decision","request_id":"req-3","call_id":"call-tf-1","decision":"approved"}}
+{"type":"response_item","timestamp":"2026-12-01T10:00:17.000Z","payload":{"type":"custom_tool_call_output","call_id":"call-tf-1","output":"Error: state lock failed","exit_code":1,"is_error":true}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:20.000Z","payload":{"type":"exec_approval_request","request_id":"req-sim-a","call_id":"call-sim-a","command":["curl","-H","Authorization: Bearer sk-proj-secretvalue12345678901234","https://api.example.com/deploy"],"cwd":"/workspace/demo-app"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:20.100Z","payload":{"type":"exec_approval_request","request_id":"req-sim-b","call_id":"call-sim-b","command":["git","push","origin","feature/approvals"],"cwd":"/workspace/demo-app"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:22.000Z","payload":{"type":"exec_approval_decision","request_id":"req-sim-b","call_id":"call-sim-b","decision":"approved_for_session"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:23.000Z","payload":{"type":"exec_approval_decision","request_id":"req-sim-a","call_id":"call-sim-a","decision":"approved"}}
+{"type":"response_item","timestamp":"2026-12-01T10:00:25.000Z","payload":{"type":"function_call","call_id":"call-esc-1","name":"exec_command","arguments":"{\"cmd\":\"sudo systemctl restart nginx\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"Restart web server\"}"}}
+{"type":"event_msg","timestamp":"2026-12-01T10:00:30.000Z","payload":{"type":"unknown_future_event","foo":"bar"}}
+{malformed json line
+{"type":"event_msg","timestamp":"2026-12-01T10:00:40.000Z","payload":{"type":"turn_aborted","reason":"user_interrupted_session"}}
