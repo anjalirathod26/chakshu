@@ -5,19 +5,13 @@ import { SessionMemoryDetail, UICall } from '../lib/types';
 import { formatTokens, formatCost, collapseHome } from '../lib/format';
 import {
   Brain,
-  Cpu,
-  Zap,
-  AlertTriangle,
   CheckCircle2,
   TrendingUp,
   Flame,
   FileCode,
   ShieldCheck,
   ShieldAlert,
-  Compass,
   Layers,
-  ArrowRight,
-  Info,
 } from 'lucide-react';
 
 interface MemoryDetailViewProps {
