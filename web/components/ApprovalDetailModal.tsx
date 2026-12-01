@@ -7,7 +7,6 @@ import { formatDateTime, formatDuration, collapseHome } from '../lib/format';
 import {
   X,
   ShieldAlert,
-  ShieldCheck,
   CheckCircle2,
   XCircle,
   Clock,
