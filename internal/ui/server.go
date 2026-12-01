@@ -766,6 +766,7 @@ func Handler(st *store.Store) http.Handler {
 	})
 
 	registerApprovalRoutes(mux, st)
+	registerEvaluationRoutes(mux, st)
 
 	return mux
 }

@@ -17,6 +17,7 @@ import {
   Package,
   Check,
   UserCheck,
+  Award,
 } from 'lucide-react';
 import { ChakshuIcon } from './ChakshuIcon';
 import { MainView } from '../lib/router';
@@ -95,6 +96,13 @@ export const Header: React.FC<HeaderProps> = ({
             title="All agent tool calls"
           >
             <Terminal size={14} /> Tool Calls
+          </button>
+          <button
+            className={`nav-tab-btn ${currentView === 'skills' ? 'active' : ''}`}
+            onClick={() => onNavigate('skills')}
+            title="Skill Intelligence, repeatable benchmarks, and execution evaluation"
+          >
+            <Award size={14} /> Skill Intelligence
           </button>
           <button
             className={`nav-tab-btn ${currentView === 'approvals' ? 'active' : ''}`}

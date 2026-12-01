@@ -16,6 +16,7 @@ This document outlines the current status, planned milestones, and future direct
 - [x] 3-tier Agent Memory Observability (context window saturation, growth trajectory, bloat hotspots, persistent rule discovery, and token tax)
 - [x] High-performance CLI with aligned tables, unwrapped commands, and short collision-resistant session IDs
 - [x] Embedded single-binary Next.js 16 web dashboard with client-side hash routing and theme toggle
+- [x] Skill Intelligence & Benchmarking (content-addressed skill versioning, Benchmark Studio, deterministic offline scoring `chakshu-eval-v1.0`, paired comparisons, and optional consent-gated LLM-as-a-Judge)
 - [x] Comprehensive agentic development guidelines, skills, and native agent configurations
 
 ---

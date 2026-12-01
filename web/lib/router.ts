@@ -1,13 +1,33 @@
 'use client';
 
-export type MainView = 'sessions' | 'calls' | 'approvals' | 'audit' | 'plugins';
+export type MainView = 'sessions' | 'calls' | 'skills' | 'approvals' | 'audit' | 'plugins';
 export type SessionSubTab = 'trace' | 'metrics' | 'files' | 'security' | 'memory' | 'approvals';
+export type SkillIntelSubTab =
+  | 'overview'
+  | 'catalog'
+  | 'studio'
+  | 'executions'
+  | 'comparisons'
+  | 'profiles'
+  | 'reports';
 
 export interface RouteState {
   view: MainView;
   sessionId?: string;
   subtab?: SessionSubTab;
+  skillTab?: SkillIntelSubTab;
+  skillItemId?: string;
 }
+
+const validSkillTabs: SkillIntelSubTab[] = [
+  'overview',
+  'catalog',
+  'studio',
+  'executions',
+  'comparisons',
+  'profiles',
+  'reports',
+];
 
 export function parseHash(hashStr: string): RouteState {
   const clean = hashStr.replace(/^#\/?/, '');
@@ -20,6 +40,12 @@ export function parseHash(hashStr: string): RouteState {
   const primary = parts[0];
   if (primary === 'calls') {
     return { view: 'calls' };
+  }
+  if (primary === 'skills') {
+    const rawTab = (parts[1] || 'overview') as SkillIntelSubTab;
+    const skillTab = validSkillTabs.includes(rawTab) ? rawTab : 'overview';
+    const skillItemId = parts[2] ? decodeURIComponent(parts[2]) : undefined;
+    return { view: 'skills', skillTab, skillItemId };
   }
   if (primary === 'approvals') {
     return { view: 'approvals' };
@@ -53,6 +79,13 @@ export function parseHash(hashStr: string): RouteState {
 export function formatHash(state: RouteState): string {
   if (state.view === 'calls') {
     return '#/calls';
+  }
+  if (state.view === 'skills') {
+    const tab = state.skillTab || 'overview';
+    if (state.skillItemId) {
+      return `#/skills/${tab}/${encodeURIComponent(state.skillItemId)}`;
+    }
+    return `#/skills/${tab}`;
   }
   if (state.view === 'approvals') {
     return '#/approvals';

@@ -62,12 +62,22 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
+	if _, err := db.Exec(ddlEvaluationSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
 	if err := migrateLegacySchema(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 
 	if _, err := db.Exec(ddlIndices); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	if _, err := db.Exec(ddlEvaluationIndices); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -108,6 +118,15 @@ func migrateLegacySchema(db *sql.DB) error {
 		},
 		"skill_inventory": {
 			"findings TEXT",
+			"description TEXT NOT NULL DEFAULT ''",
+			"declared_version TEXT NOT NULL DEFAULT ''",
+			"content_fingerprint TEXT NOT NULL DEFAULT ''",
+			"scope TEXT NOT NULL DEFAULT ''",
+			"agent_hint TEXT NOT NULL DEFAULT ''",
+			"tags TEXT NOT NULL DEFAULT '[]'",
+			"companion_files TEXT NOT NULL DEFAULT '[]'",
+			"latest_version_id TEXT NOT NULL DEFAULT ''",
+			"version_count INTEGER NOT NULL DEFAULT 0",
 		},
 		"approval_events": {
 			"model_name TEXT NOT NULL DEFAULT ''",
@@ -609,14 +628,30 @@ func (s *Store) UpsertSkill(rec SkillRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if rec.DiscoveredAt.IsZero() {
+		rec.DiscoveredAt = time.Now()
+	}
+	if rec.LastSeenAt.IsZero() {
+		rec.LastSeenAt = rec.DiscoveredAt
+	}
 	discStr := rec.DiscoveredAt.UTC().Format(time.RFC3339Nano)
 	lastStr := rec.LastSeenAt.UTC().Format(time.RFC3339Nano)
 	findingsBytes, _ := json.Marshal(rec.Findings)
+	tagsBytes := []byte("[]")
+	if len(rec.Tags) > 0 {
+		tagsBytes, _ = json.Marshal(rec.Tags)
+	}
+	compBytes := []byte("[]")
+	if len(rec.CompanionFiles) > 0 {
+		compBytes, _ = json.Marshal(rec.CompanionFiles)
+	}
 
 	_, err := s.db.Exec(
 		queryUpsertSkill,
 		rec.ID, rec.SkillName, rec.ManifestPath, rec.SHA256Hash, rec.TrustStatus, rec.FindingsCount,
 		string(findingsBytes), discStr, lastStr,
+		rec.Description, rec.DeclaredVersion, rec.ContentFingerprint, rec.Scope, rec.AgentHint,
+		string(tagsBytes), string(compBytes), rec.LatestVersionID, rec.VersionCount,
 	)
 	return err
 }

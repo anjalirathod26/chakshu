@@ -245,23 +245,34 @@ func (r *MCPServerRecord) Scan(scanner RowScanner) error {
 
 // SkillRecord models an entry in the skill inventory catalog.
 type SkillRecord struct {
-	ID            string    `json:"id" db:"id"`
-	SkillName     string    `json:"skill_name" db:"skill_name"`
-	ManifestPath  string    `json:"manifest_path" db:"manifest_path"`
-	SHA256Hash    string    `json:"sha256_hash" db:"sha256_hash"`
-	TrustStatus   string    `json:"trust_status" db:"trust_status"`
-	FindingsCount int       `json:"findings_count" db:"findings_count"`
-	Findings      []string  `json:"findings" db:"findings"`
-	DiscoveredAt  time.Time `json:"discovered_at" db:"discovered_at"`
-	LastSeenAt    time.Time `json:"last_seen_at" db:"last_seen_at"`
+	ID                 string    `json:"id" db:"id"`
+	SkillName          string    `json:"skill_name" db:"skill_name"`
+	ManifestPath       string    `json:"manifest_path" db:"manifest_path"`
+	SHA256Hash         string    `json:"sha256_hash" db:"sha256_hash"`
+	ContentFingerprint string    `json:"content_fingerprint,omitempty" db:"content_fingerprint"`
+	Description        string    `json:"description,omitempty" db:"description"`
+	DeclaredVersion    string    `json:"declared_version,omitempty" db:"declared_version"`
+	Scope              string    `json:"scope,omitempty" db:"scope"`
+	AgentHint          string    `json:"agent_hint,omitempty" db:"agent_hint"`
+	Tags               []string  `json:"tags,omitempty" db:"tags"`
+	CompanionFiles     []string  `json:"companion_files,omitempty" db:"companion_files"`
+	LatestVersionID    string    `json:"latest_version_id,omitempty" db:"latest_version_id"`
+	VersionCount       int       `json:"version_count" db:"version_count"`
+	TrustStatus        string    `json:"trust_status" db:"trust_status"`
+	FindingsCount      int       `json:"findings_count" db:"findings_count"`
+	Findings           []string  `json:"findings" db:"findings"`
+	DiscoveredAt       time.Time `json:"discovered_at" db:"discovered_at"`
+	LastSeenAt         time.Time `json:"last_seen_at" db:"last_seen_at"`
 }
 
 // Scan scans a row into the SkillRecord.
 func (r *SkillRecord) Scan(scanner RowScanner) error {
-	var discStr, lastStr, findingsStr string
+	var discStr, lastStr, findingsStr, tagsStr, compStr string
 	if err := scanner.Scan(
 		&r.ID, &r.SkillName, &r.ManifestPath, &r.SHA256Hash, &r.TrustStatus, &r.FindingsCount,
 		&findingsStr, &discStr, &lastStr,
+		&r.Description, &r.DeclaredVersion, &r.ContentFingerprint, &r.Scope, &r.AgentHint,
+		&tagsStr, &compStr, &r.LatestVersionID, &r.VersionCount,
 	); err != nil {
 		return err
 	}
@@ -273,7 +284,41 @@ func (r *SkillRecord) Scan(scanner RowScanner) error {
 	if r.Findings == nil {
 		r.Findings = []string{}
 	}
+	if tagsStr != "" && tagsStr != "null" {
+		_ = json.Unmarshal([]byte(tagsStr), &r.Tags)
+	}
+	if compStr != "" && compStr != "null" {
+		_ = json.Unmarshal([]byte(compStr), &r.CompanionFiles)
+	}
 	return nil
+}
+
+// SkillVersionRecord models an immutable content-addressed revision of a discovered skill.
+type SkillVersionRecord struct {
+	ID                 string            `json:"id" db:"id"`
+	SkillID            string            `json:"skill_id" db:"skill_id"`
+	SkillName          string            `json:"skill_name" db:"skill_name"`
+	RevisionNumber     int               `json:"revision_number" db:"revision_number"`
+	VersionLabel       string            `json:"version_label" db:"version_label"`
+	DeclaredVersion    string            `json:"declared_version,omitempty" db:"declared_version"`
+	ManifestPath       string            `json:"manifest_path" db:"manifest_path"`
+	ManifestHash       string            `json:"manifest_hash" db:"manifest_hash"`
+	ContentFingerprint string            `json:"content_fingerprint" db:"content_fingerprint"`
+	Description        string            `json:"description,omitempty" db:"description"`
+	Author             string            `json:"author,omitempty" db:"author"`
+	Scope              string            `json:"scope,omitempty" db:"scope"`
+	AgentHint          string            `json:"agent_hint,omitempty" db:"agent_hint"`
+	Tags               []string          `json:"tags,omitempty" db:"tags"`
+	CompanionFiles     []string          `json:"companion_files,omitempty" db:"companion_files"`
+	Instructions       string            `json:"instructions,omitempty" db:"instructions"`
+	LineCount          int               `json:"line_count" db:"line_count"`
+	ParentVersionID    string            `json:"parent_version_id,omitempty" db:"parent_version_id"`
+	ChangeSummary      string            `json:"change_summary,omitempty" db:"change_summary"`
+	TrustStatus        string            `json:"trust_status" db:"trust_status"`
+	Findings           []string          `json:"findings,omitempty" db:"findings"`
+	Metadata           map[string]string `json:"metadata,omitempty" db:"metadata"`
+	DiscoveredAt       time.Time         `json:"discovered_at" db:"discovered_at"`
+	LastSeenAt         time.Time         `json:"last_seen_at" db:"last_seen_at"`
 }
 
 // PluginRecord models an entry in the installed plugin store inventory.

@@ -22,6 +22,7 @@ import {
   navigateTo,
   MainView,
   SessionSubTab,
+  SkillIntelSubTab,
   RouteState,
 } from '../lib/router';
 import { Header } from '../components/Header';
@@ -33,6 +34,7 @@ import { CallsTable } from '../components/CallsTable';
 import { AuditView } from '../components/AuditView';
 import { PluginStoreView } from '../components/PluginStoreView';
 import { ApprovalsAnalyticsView } from '../components/ApprovalsAnalyticsView';
+import { SkillIntelView } from '../components/skills/SkillIntelView';
 import { CallModal } from '../components/CallModal';
 
 export default function DashboardPage() {
@@ -40,6 +42,8 @@ export default function DashboardPage() {
   const [currentView, setCurrentView] = useState<MainView>('sessions');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sessionSubTab, setSessionSubTab] = useState<SessionSubTab>('trace');
+  const [skillTab, setSkillTab] = useState<SkillIntelSubTab>('overview');
+  const [skillItemId, setSkillItemId] = useState<string | undefined>(undefined);
 
   // Core Data State
   const [meta, setMeta] = useState<UIMeta | null>(null);
@@ -119,6 +123,10 @@ export default function DashboardPage() {
     }
     if (route.subtab) {
       setSessionSubTab(route.subtab);
+    }
+    if (route.view === 'skills') {
+      setSkillTab(route.skillTab || 'overview');
+      setSkillItemId(route.skillItemId);
     }
   }, []);
 
@@ -566,6 +574,20 @@ export default function DashboardPage() {
           stats={globalStats}
           onSelectCall={setSelectedCall}
           onNavigateToSession={handleJumpToSession}
+        />
+      )}
+
+      {currentView === 'skills' && (
+        <SkillIntelView
+          subTab={skillTab}
+          selectedItemId={skillItemId}
+          sessions={sessions}
+          refreshTick={refreshTick}
+          onSubTabChange={(tab, itemId) => {
+            setSkillTab(tab);
+            setSkillItemId(itemId);
+            navigateTo({ view: 'skills', skillTab: tab, skillItemId: itemId });
+          }}
         />
       )}
 

@@ -49,6 +49,7 @@ Chakshu records and audits this in one secure, local place.
 - **Agent Memory Analytics**: Comprehensive 3-tier memory observability: working context window saturation gauge, remaining turns to exhaustion forecast, turn-by-turn growth curve, context bloat hotspots, persistent knowledge memory bank cataloging (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, etc.), continuous prompt token tax calculation, and real-time OS process RAM (RSS & %MEM).
 - **Human Approval & Intervention Tracking**: Passive observability into when agents request permission, what operation requires approval, why permission is required, human decisions & approval latency, post-decision execution outcomes, independent risk classification, session-level approval timelines, and cross-session approval analytics. See [Approval Tracking Docs](docs/APPROVAL_TRACKING.md).
 - **Safety & Security Audit**: Real-time anomaly detection for destructive shell commands, credential leaks, remote script execution (`curl | bash`), and path traversal.
+- **Skill Intelligence & Benchmarking**: Content-addressed skill revision tracking (`SKILL.md` + companion files), repeatable Benchmark Studio with built-in templates & YAML/JSON import/export, 1-click evaluation of observed agent sessions (`chakshu-eval-v1.0`), human reviews, paired version/baseline comparison, regression detection, improvement insights, and an optional consent-gated LLM-as-a-Judge (`agy`, `claude`, `codex`, `gemini` local CLIs or Ollama/OpenAI/Anthropic/Gemini APIs). See [Skill Intelligence Docs](docs/SKILL_INTELLIGENCE.md).
 - **MCP & Skill Auditing**: Catalog local MCP server configurations and agent skills, including credential, package, integrity, and prompt injection findings.
 - **Installed Plugin Store**: Passive multi-agent plugin discovery (Antigravity, Claude Code, Gemini CLI, Cursor), bundle capability inspection (Skills, Rules, MCP, Hooks), static audit for dangerous hooks, and interactive App-Store dashboard.
 - **Policy & Incident Response**: Evaluate activity against security policies, track incidents, inspect agent processes, and use validated terminate/kill/pause/resume controls.
@@ -211,6 +212,7 @@ internal/
   ├── adapter/        per-agent transcript parsers (Codex, Claude Code, Gemini CLI)
   ├── approval/       passive approval extraction, correlation engine, risk classification & analytics
   ├── audit/          security and safety risk detection and event chaining
+  ├── evaluation/     skill intelligence, benchmarks, deterministic rules, scoring, comparisons & judge
   ├── incident/       incident lifecycle, agent process discovery, and kill switch
   ├── mcp/            local MCP configuration discovery and auditing
   ├── plugin/         installed agent plugin discovery and supply-chain auditing
@@ -262,6 +264,7 @@ web/                  Next.js + TypeScript + Tailwind web dashboard
 ## Documentation & Community
 
 - [Architecture & Internals](ARCHITECTURE.md)
+- [Skill Intelligence & Benchmarking](docs/SKILL_INTELLIGENCE.md)
 - [Human Approval & Intervention Tracking](docs/APPROVAL_TRACKING.md)
 - [Agentic Development Standards](AGENTS.md)
 - [Contributing Guide](CONTRIBUTING.md)

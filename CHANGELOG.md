@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Skill Intelligence & Benchmarking (`internal/evaluation`, `internal/skill`, `web/components/skills`):**
+  - Content-addressed `skill_versions` revision tracking via composite SHA-256 fingerprints over `SKILL.md` and companion files, with disambiguated skill IDs across paths.
+  - Benchmark Studio (`internal/evaluation/benchmark`) with built-in templates (`Code Review`, `Test Suite Verification`, `Security Audit`), multi-rule scenario contracts, suite run history (`evaluation_suite_runs`), and dependency-free JSON/YAML import-export.
+  - Windowed session-to-skill attribution (`attribution.go`) with confidence scoring, baseline pairing, and pre-persistence secret redaction (never re-executing recorded commands).
+  - Deterministic offline scoring engine (`chakshu-eval-v1.0`), deduplicated evidence, `UNOBSERVABLE` telemetry handling, required-rule gates, independent `SecurityVerdict`, human feedback layering, evidence-linked `GenerateInsights`, and JSON report export (`chakshu-report-v1`).
+  - Controlled paired Comparison Engine with compatibility/trial-count honesty, `Latency Δ` / `Calls Δ`, and PR-ready Markdown/JSON export.
+  - Optional, consent-gated LLM-as-a-Judge (`internal/evaluation/judge`) supporting locally installed agent CLIs (`agy`, `claude`, `codex`, `gemini`) with auto-detection, local env-key detection, and Ollama/OpenAI/Anthropic/Gemini HTTP APIs.
+  - Web UI **Skill Intelligence** dashboard (`#/skills/...`) with Overview Skill Scorecard, Skills catalog & revision viewer, Benchmarks, Compare, Scoring & Judge settings, and slide-over `RunReportDrawer`.
+  - Documentation in `docs/SKILL_INTELLIGENCE.md`.
 - **Human Approval & Intervention Tracking (`internal/approval`, `internal/event/approval_event.go`):**
   - Unified, strongly-typed `ApprovalEvent` domain model with normalized lifecycle (`REQUESTED`, `APPROVED`, `REJECTED`, `CANCELLED`, `TIMED_OUT`, `EXPIRED`, `UNKNOWN`), decision provenance (`CONFIRMED` vs `INFERRED`), and execution outcome tracking (`EXECUTED_SUCCESS`, `EXECUTED_FAILED`, `SKIPPED`, `NOT_EXECUTED`, `PENDING`, `UNKNOWN`).
   - Extensible `ApprovalExtractor` interface with dedicated passive extractors for **Codex**, **Claude Code**, and **Gemini CLI / Antigravity**.

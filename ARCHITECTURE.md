@@ -83,7 +83,7 @@ flowchart TD
 ### 6. Embedded Web UI (`internal/ui` & `web/`)
 - Modern Next.js 16 (React 19 + TypeScript) dashboard statically compiled and embedded into the Go binary using `embed.FS`.
 - Communicates with local REST endpoints (`/api/calls`, `/api/stats`, `/api/sessions`, `/api/session`, `/api/sessions/{sessionId}/approvals`, `/api/approvals`, `/api/approvals/{approvalId}`, `/api/analytics/approvals`, `/api/analytics/approvals/agents`, `/api/analytics/approvals/tools`, `/api/audit`, `/api/mcp`, `/api/skills`, `/api/plugins`, `/api/processes`, `/api/memory`, `/api/meta`).
-- Client-side hash routing (`#/sessions/:id/:subtab`, `#/calls`, `#/approvals`, `#/audit`, `#/plugins`) ensuring robust page refreshes on static servers.
+- Client-side hash routing (`#/sessions/:id/:subtab`, `#/calls`, `#/skills/:tab`, `#/approvals`, `#/audit`, `#/plugins`) ensuring robust page refreshes on static servers.
 - Features deep-dive session subtabs: Execution Trace, Performance & Tokens, Touched Files & Safety, Secret Variables, Context & Memory Analytics, and Human Approvals.
 - Automatic polling suspension when browser tab is inactive (Pause-on-Blur).
 
@@ -113,6 +113,13 @@ flowchart TD
 - **Independent Risk Classification (`risk.go`):** Evaluates inherent risk (`INFO`–`CRITICAL`) across Terminal/Shell, Filesystem, Git, MCP/Tools, Network, Infrastructure/Database, and Agent Permissions completely independently of the human decision.
 - **Pre-Persistence Redaction (`redact.go`):** Redacts API keys, tokens, credentials, URL passwords, and sensitive JSON fields before writing to SQLite (`approval_events`) or serving APIs.
 - **Cross-Session Analytics (`analytics.go`):** Computes approval/rejection rates, average & P95 latency, agent intelligence, tool & MCP hotspots, repeated requests, and security intelligence (high-risk approvals, escalations, and unusual patterns).
+
+### 10. Skill Intelligence & Benchmarking Engine (`internal/evaluation`, `internal/skill`)
+- **Content-Addressed Skill Versioning:** Tracks revisions (`skill_versions`) via composite SHA-256 fingerprints across `SKILL.md` and companion files, preserving parent revision links and change summaries.
+- **Benchmark Studio (`benchmark/`):** Manages repeatable suites and multi-rule scenarios, built-in templates, and dependency-free JSON/YAML import-export.
+- **Windowed Execution Attribution (`attribution.go`):** Scopes captured session events to skill-specific turn windows with explicit confidence scores and baseline pairing without re-executing commands.
+- **Deterministic & Human Evaluation (`rules/`, `human/`, `scorer.go`):** Executes `chakshu-eval-v1.0` normalized scoring (`NOT_APPLICABLE` exclusion, `UNOBSERVABLE` telemetry separation, evidence deduplication, required-rule gating, and independent `SecurityVerdict` reporting).
+- **Paired Comparisons, Insights & Optional Judge (`comparison.go`, `insights.go`, `judge/`):** Compares revisions or baselines with compatibility and trial-count guards (`INSUFFICIENT_TRIALS` when `< 3` trials), emits evidence-linked recommendations, and optionally invokes a consent-gated local agent CLI (`agy`, `claude`, `codex`, `gemini`) or HTTP LLM judge (`net/http`). See [Skill Intelligence Docs](docs/SKILL_INTELLIGENCE.md).
 
 ---
 
