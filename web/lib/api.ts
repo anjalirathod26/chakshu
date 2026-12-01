@@ -13,6 +13,11 @@ import {
   PluginRecord,
   GlobalMemoryOverview,
   SessionMemoryDetail,
+  ApprovalFilterParams,
+  ApprovalListResponse,
+  SessionApprovalsResponse,
+  ApprovalDetailResponse,
+  GlobalApprovalAnalytics,
 } from './types';
 
 export async function fetchCalls(params?: CallsFilterParams): Promise<CallsResult> {
@@ -180,6 +185,63 @@ export async function fetchSessionMemory(sessionId: string): Promise<SessionMemo
   const res = await fetch(`/api/memory?session=${encodeURIComponent(sessionId)}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch session memory: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+function buildApprovalQuery(params?: ApprovalFilterParams): string {
+  const query = new URLSearchParams();
+  if (!params) return '';
+  if (params.session) query.set('session', params.session);
+  if (params.agent) query.set('agent', params.agent);
+  if (params.category) query.set('category', params.category);
+  if (params.decision) query.set('decision', params.decision);
+  if (params.status) query.set('status', params.status);
+  if (params.risk) query.set('risk', params.risk);
+  if (params.tool) query.set('tool', params.tool);
+  if (params.project) query.set('project', params.project);
+  if (params.from) query.set('from', params.from);
+  if (params.to) query.set('to', params.to);
+  if (params.q) query.set('q', params.q);
+  if (params.sort) query.set('sort', params.sort);
+  if (params.order) query.set('order', params.order);
+  if (params.limit !== undefined) query.set('limit', String(params.limit));
+  if (params.offset !== undefined) query.set('offset', String(params.offset));
+  const qs = query.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export async function fetchApprovals(params?: ApprovalFilterParams): Promise<ApprovalListResponse> {
+  const res = await fetch(`/api/approvals${buildApprovalQuery(params)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch approvals: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchSessionApprovals(
+  sessionId: string,
+  params?: ApprovalFilterParams
+): Promise<SessionApprovalsResponse> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/approvals${buildApprovalQuery(params)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch session approvals: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchApprovalDetail(approvalId: string): Promise<ApprovalDetailResponse> {
+  const res = await fetch(`/api/approvals/${encodeURIComponent(approvalId)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch approval detail: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchApprovalAnalytics(params?: ApprovalFilterParams): Promise<GlobalApprovalAnalytics> {
+  const res = await fetch(`/api/analytics/approvals${buildApprovalQuery(params)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch approval analytics: ${res.statusText}`);
   }
   return res.json();
 }

@@ -32,6 +32,7 @@ import { SessionDetail } from '../components/SessionDetail';
 import { CallsTable } from '../components/CallsTable';
 import { AuditView } from '../components/AuditView';
 import { PluginStoreView } from '../components/PluginStoreView';
+import { ApprovalsAnalyticsView } from '../components/ApprovalsAnalyticsView';
 import { CallModal } from '../components/CallModal';
 
 export default function DashboardPage() {
@@ -72,6 +73,7 @@ export default function DashboardPage() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [justRefreshed, setJustRefreshed] = useState<boolean>(false);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [activeMetric, setActiveMetric] = useState<MetricKey | null>(null);
   const [metricsScopeMode, setMetricsScopeMode] = useState<'all' | 'session'>('session');
@@ -247,6 +249,8 @@ export default function DashboardPage() {
       loadCallsList();
     } else if (currentViewRef.current === 'audit') {
       loadAuditList();
+    } else if (currentViewRef.current === 'approvals') {
+      setRefreshTick((t) => t + 1);
     }
   }, [
     callsPageSize,
@@ -279,6 +283,7 @@ export default function DashboardPage() {
         promises.push(loadAuditList());
       }
       await Promise.all(promises);
+      setRefreshTick((t) => t + 1);
     } catch (err) {
       console.error('Manual refresh error:', err);
     } finally {
@@ -457,6 +462,7 @@ export default function DashboardPage() {
               detail={sessionDetail}
               currentSubTab={sessionSubTab}
               onSubTabChange={handleSubTabChange}
+              refreshTick={refreshTick}
             />
           </div>
         </div>
@@ -538,6 +544,19 @@ export default function DashboardPage() {
           onSelectCall={setSelectedCall}
           onNavigateToSession={handleJumpToSession}
           stats={globalStats}
+        />
+      )}
+
+      {currentView === 'approvals' && (
+        <ApprovalsAnalyticsView
+          sessions={sessions}
+          refreshTick={refreshTick}
+          onNavigateToSession={(sid) => {
+            setSelectedSessionId(sid);
+            setCurrentView('sessions');
+            setSessionSubTab('approvals');
+            navigateTo({ view: 'sessions', sessionId: sid, subtab: 'approvals' });
+          }}
         />
       )}
 

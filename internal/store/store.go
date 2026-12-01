@@ -109,6 +109,23 @@ func migrateLegacySchema(db *sql.DB) error {
 		"skill_inventory": {
 			"findings TEXT",
 		},
+		"approval_events": {
+			"model_name TEXT NOT NULL DEFAULT ''",
+			"target_resource TEXT NOT NULL DEFAULT ''",
+			"permission_mode TEXT NOT NULL DEFAULT ''",
+			"risk_reasons TEXT NOT NULL DEFAULT '[]'",
+			"policy_reference TEXT NOT NULL DEFAULT ''",
+			"latency_ms INTEGER NOT NULL DEFAULT 0",
+			"related_tool_call_id TEXT NOT NULL DEFAULT ''",
+			"request_id TEXT NOT NULL DEFAULT ''",
+			"evidence_type TEXT NOT NULL DEFAULT 'CONFIRMED'",
+			"raw_evidence TEXT NOT NULL DEFAULT ''",
+			"cwd TEXT NOT NULL DEFAULT ''",
+			"source_path TEXT NOT NULL DEFAULT ''",
+			"transitions TEXT NOT NULL DEFAULT '[]'",
+			"metadata TEXT NOT NULL DEFAULT '{}'",
+			"updated_at TEXT NOT NULL DEFAULT ''",
+		},
 	}
 
 	for table, columns := range migrations {
@@ -189,6 +206,10 @@ func (s *Store) Reset() (calls, files int64, err error) {
 	}
 	calls, _ = resCalls.RowsAffected()
 
+	if _, err := tx.Exec(queryDeleteAllApprovals); err != nil {
+		return 0, 0, err
+	}
+
 	resOffsets, err := tx.Exec(queryDeleteAllOffsets)
 	if err != nil {
 		return 0, 0, err
@@ -218,6 +239,10 @@ func (s *Store) ResetFromNow(fileOffsets map[string]int64) (calls, files int64, 
 		return 0, 0, err
 	}
 	calls, _ = resCalls.RowsAffected()
+
+	if _, err := tx.Exec(queryDeleteAllApprovals); err != nil {
+		return 0, 0, err
+	}
 
 	if _, err := tx.Exec(queryDeleteAllOffsets); err != nil {
 		return 0, 0, err
@@ -280,6 +305,18 @@ func (s *Store) commitTx(path string, calls []event.ToolCall, newOff int64) erro
 	}
 	defer tx.Rollback()
 
+	if err := s.writeCallsInTx(tx, calls); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(queryUpsertOffset, path, newOff); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+func (s *Store) writeCallsInTx(tx *sql.Tx, calls []event.ToolCall) error {
 	sessionModels := make(map[string]string)
 
 	for _, c := range calls {
@@ -342,11 +379,7 @@ func (s *Store) commitTx(path string, calls []event.ToolCall, newOff int64) erro
 		}
 	}
 
-	if _, err := tx.Exec(queryUpsertOffset, path, newOff); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return nil
 }
 
 var groupCols = map[string]string{

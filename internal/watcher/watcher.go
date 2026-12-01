@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"chakshu/internal/adapter"
+	"chakshu/internal/approval"
 	"chakshu/internal/event"
 	"chakshu/internal/store"
 )
@@ -38,6 +39,85 @@ func ScanAll(st *store.Store) {
 	for _, ad := range adapter.All() {
 		scan(st, ad)
 	}
+}
+
+// BackfillTrackedApprovals scans already-tracked transcript files (from the
+// offsets table) from byte 0 in read-only mode to extract and upsert approval
+// events without altering tool_calls or file offsets. This ensures upgraded
+// installations populate approval history immediately.
+func BackfillTrackedApprovals(st *store.Store) int {
+	paths, err := st.TrackedOffsetPaths()
+	if err != nil || len(paths) == 0 {
+		return 0
+	}
+	adapters := adapter.All()
+	total := 0
+	for _, path := range paths {
+		var matched adapter.Adapter
+		for _, ad := range adapters {
+			if ad.Match(path) {
+				matched = ad
+				break
+			}
+		}
+		if matched == nil {
+			continue
+		}
+		n, err := backfillApprovalsFile(st, matched, path)
+		if err != nil {
+			continue
+		}
+		total += n
+	}
+	return total
+}
+
+func backfillApprovalsFile(st *store.Store, ad adapter.Adapter, path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	var fallbackSessionID string
+	if idSource, ok := ad.(interface{ SessionID(string) string }); ok {
+		fallbackSessionID = idSource.SessionID(path)
+	}
+
+	var existingApprovals []event.ApprovalEvent
+	var existingCalls []event.ToolCall
+	if fallbackSessionID != "" {
+		existingApprovals, _ = st.ApprovalsBySession(fallbackSessionID)
+		existingCalls, _ = st.BySession(fallbackSessionID)
+	}
+	correlator := approval.NewCorrelator(existingApprovals, nil)
+	correlator.SeedToolCalls(existingCalls)
+	extractCtx := approval.ExtractContext{
+		SessionID:  fallbackSessionID,
+		SourcePath: path,
+	}
+
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := bytes.TrimSpace(line)
+			for _, sig := range approval.ExtractLine(ad.Name(), trimmed, extractCtx) {
+				correlator.Process(sig)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	approvals := correlator.Finalize()
+	if len(approvals) == 0 {
+		return 0, nil
+	}
+	if err := st.UpsertApprovalEvents(approvals); err != nil {
+		return 0, err
+	}
+	return len(approvals), nil
 }
 
 func scan(st *store.Store, ad adapter.Adapter) {
@@ -79,6 +159,24 @@ func ingest(st *store.Store, ad adapter.Adapter, path string) error {
 		return err
 	}
 
+	var fallbackSessionID string
+	if idSource, ok := ad.(interface{ SessionID(string) string }); ok {
+		fallbackSessionID = idSource.SessionID(path)
+	}
+
+	var existingApprovals []event.ApprovalEvent
+	var existingCalls []event.ToolCall
+	if fallbackSessionID != "" {
+		existingApprovals, _ = st.ApprovalsBySession(fallbackSessionID)
+		existingCalls, _ = st.BySession(fallbackSessionID)
+	}
+	correlator := approval.NewCorrelator(existingApprovals, nil)
+	correlator.SeedToolCalls(existingCalls)
+	extractCtx := approval.ExtractContext{
+		SessionID:  fallbackSessionID,
+		SourcePath: path,
+	}
+
 	var calls []event.ToolCall
 	r := bufio.NewReader(f)
 	for {
@@ -87,18 +185,21 @@ func ingest(st *store.Store, ad adapter.Adapter, path string) error {
 			break // EOF: a trailing partial line is left for the next pass
 		}
 		off += int64(len(line))
-		for _, c := range ad.Parse(bytes.TrimSpace(line)) {
+		trimmed := bytes.TrimSpace(line)
+		for _, c := range ad.Parse(trimmed) {
 			c.Source = path
 			if c.SessionID == "" {
-				if idSource, ok := ad.(interface{ SessionID(string) string }); ok {
-					c.SessionID = idSource.SessionID(path)
-				}
+				c.SessionID = fallbackSessionID
 			}
 			if ad.Name() == "gemini" && c.SessionID != "" && !strings.Contains(c.ID, c.SessionID) {
 				c.ID = c.SessionID + "-" + c.ID
 			}
 			calls = append(calls, c)
 		}
+		for _, sig := range approval.ExtractLine(ad.Name(), trimmed, extractCtx) {
+			correlator.Process(sig)
+		}
 	}
-	return st.Commit(path, calls, off)
+	approvals := correlator.Finalize()
+	return st.CommitWithApprovals(path, calls, approvals, off)
 }

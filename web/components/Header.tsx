@@ -16,6 +16,7 @@ import {
   Layers,
   Package,
   Check,
+  UserCheck,
 } from 'lucide-react';
 import { ChakshuIcon } from './ChakshuIcon';
 import { MainView } from '../lib/router';
@@ -94,6 +95,13 @@ export const Header: React.FC<HeaderProps> = ({
             title="All agent tool calls"
           >
             <Terminal size={14} /> Tool Calls
+          </button>
+          <button
+            className={`nav-tab-btn ${currentView === 'approvals' ? 'active' : ''}`}
+            onClick={() => onNavigate('approvals')}
+            title="Human approval and intervention analytics"
+          >
+            <UserCheck size={14} /> Approvals
           </button>
           <button
             className={`nav-tab-btn ${currentView === 'audit' ? 'active' : ''}`}

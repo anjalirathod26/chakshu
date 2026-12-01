@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"chakshu/internal/adapter"
+	"chakshu/internal/approval"
 	"chakshu/internal/audit"
 	"chakshu/internal/event"
 	"chakshu/internal/exporter"
@@ -48,6 +49,7 @@ func printUsage(w io.Writer) {
   tail  [-n N] [--session ID] [--agent NAME]
   stats [--session ID] [--agent NAME] [--limit N]
   memory [--session ID]       analyze agent context window, memory bank tax & process RAM
+  approvals [--session ID] [--agent NAME] [--risk LEVEL] [--decision DEC] [--limit N]
   audit [--session ID] [--agent NAME] [--level low|medium|high|critical] [--limit N]
   audit-mcp                   audit local MCP configuration manifests & secrets
   audit-skills                audit local skill packages & prompt injection indicators
@@ -179,6 +181,7 @@ func main() {
 
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		watcher.BackfillTrackedApprovals(st)
 		var wg sync.WaitGroup
 		for _, ad := range adapter.All() {
 			log.Printf("chakshu: watching %s %v", ad.Name(), ad.Roots())
@@ -809,6 +812,57 @@ func main() {
 		} else {
 			log.Fatalf("chakshu kill failed: %s", res.Message)
 		}
+
+	case "approvals":
+		fs := flag.NewFlagSet("approvals", flag.ExitOnError)
+		session := fs.String("session", "", "filter by full or short session ID")
+		agentName := fs.String("agent", "", "filter by agent name")
+		risk := fs.String("risk", "", "filter by risk level (INFO|LOW|MEDIUM|HIGH|CRITICAL)")
+		decision := fs.String("decision", "", "filter by decision (APPROVED|REJECTED|PENDING|CANCELLED|TIMED_OUT|EXPIRED)")
+		category := fs.String("category", "", "filter by action category")
+		limit := fs.Int("limit", 50, "maximum approval events to display")
+		scan := fs.Bool("scan", false, "force backfill scan across all tracked transcripts")
+		fs.Parse(os.Args[2:])
+
+		if *scan {
+			watcher.ScanAll(st)
+			watcher.BackfillTrackedApprovals(st)
+		} else if cnt, err := st.ApprovalCount(); err == nil && cnt == 0 {
+			watcher.ScanAll(st)
+			watcher.BackfillTrackedApprovals(st)
+		}
+
+		items, total, err := st.ListApprovalEvents(store.ApprovalFilter{
+			SessionID:      *session,
+			Agent:          *agentName,
+			RiskLevel:      *risk,
+			Decision:       *decision,
+			ActionCategory: *category,
+			Limit:          *limit,
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		summary := approval.ComputeSummary(items)
+		fmt.Printf("Human Approvals (%d shown / %d total): Approved=%d  Rejected=%d  Pending=%d  ApprovalRate=%.1f%%  AvgLatency=%dms\n\n",
+			len(items), total, summary.Approved, summary.Rejected, summary.Pending, summary.ApprovalRate, summary.AvgLatencyMS)
+		if len(items) == 0 {
+			fmt.Println("chakshu: no human approval events recorded for the selected filters")
+			return
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "TIME\tAGENT\tSESSION\tRISK\tDECISION\tEXECUTION\tTOOL\tACTION")
+		for _, a := range items {
+			ts := "-"
+			if !a.RequestedAt.IsZero() {
+				ts = a.RequestedAt.Local().Format("2006-01-02 15:04:05")
+			}
+			act := approval.RedactText(a.RequestedAction, 72)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				ts, a.AgentName, formatter.ShortSessionID(a.SessionID),
+				a.RiskLevel, a.Decision, a.ExecutionStatus, a.ToolName, act)
+		}
+		w.Flush()
 
 	case "ui":
 		fs := flag.NewFlagSet("ui", flag.ExitOnError)
