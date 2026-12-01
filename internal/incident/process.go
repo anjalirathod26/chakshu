@@ -82,26 +82,7 @@ func ParseProcessOutput(output string, myPID int) ([]AgentProcess, error) {
 			continue
 		}
 
-		var rssMB, vszMB, memPct float64
-		var fullCmd string
-
-		if len(parts) >= 5 {
-			// Check if parts[1] and parts[2] are numeric (RSS and VSZ)
-			rssKB, errRss := strconv.ParseFloat(parts[1], 64)
-			vszKB, errVsz := strconv.ParseFloat(parts[2], 64)
-			pct, errPct := strconv.ParseFloat(parts[3], 64)
-
-			if errRss == nil && errVsz == nil && errPct == nil {
-				rssMB = math.Round((rssKB/1024.0)*10) / 10
-				vszMB = math.Round((vszKB/1024.0)*10) / 10
-				memPct = math.Round(pct*10) / 10
-				fullCmd = strings.Join(parts[4:], " ")
-			} else {
-				fullCmd = strings.Join(parts[1:], " ")
-			}
-		} else {
-			fullCmd = strings.Join(parts[1:], " ")
-		}
+		rssMB, vszMB, memPct, fullCmd := parseProcessFields(parts[1:])
 
 		// Exclude grep, system frameworks, and chakshu itself
 		if strings.Contains(fullCmd, "grep") || strings.Contains(fullCmd, "chakshu") || strings.Contains(fullCmd, "/System/Library/") {
@@ -135,6 +116,25 @@ func ParseProcessOutput(output string, myPID int) ([]AgentProcess, error) {
 	}
 
 	return processes, nil
+}
+
+// parseProcessFields extracts optional RSS/VSZ/%MEM columns and the command string
+// from the whitespace-tokenized fields that follow the PID column.
+func parseProcessFields(fields []string) (rssMB, vszMB, memPct float64, fullCmd string) {
+	if len(fields) >= 4 {
+		// Check if fields[0], fields[1], and fields[2] are numeric (RSS, VSZ, %MEM)
+		rssKB, errRss := strconv.ParseFloat(fields[0], 64)
+		vszKB, errVsz := strconv.ParseFloat(fields[1], 64)
+		pct, errPct := strconv.ParseFloat(fields[2], 64)
+
+		if errRss == nil && errVsz == nil && errPct == nil {
+			rssMB = math.Round((rssKB/1024.0)*10) / 10
+			vszMB = math.Round((vszKB/1024.0)*10) / 10
+			memPct = math.Round(pct*10) / 10
+			return rssMB, vszMB, memPct, strings.Join(fields[3:], " ")
+		}
+	}
+	return 0, 0, 0, strings.Join(fields, " ")
 }
 
 // ValidateAgentPID checks whether a given PID corresponds to a verified running agent.

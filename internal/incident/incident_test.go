@@ -124,3 +124,23 @@ func TestParseProcessOutputWithMemory(t *testing.T) {
 		t.Errorf("unexpected proc 2: %+v", procs[2])
 	}
 }
+
+func TestParseProcessOutputFallbackFormat(t *testing.T) {
+	samplePS := `  PID COMMAND
+ 2001 claude
+ 2002 node /usr/local/bin/gemini --flag a b
+`
+	procs, err := ParseProcessOutput(samplePS, 9999)
+	if err != nil {
+		t.Fatalf("ParseProcessOutput error: %v", err)
+	}
+	if len(procs) != 2 {
+		t.Fatalf("expected 2 detected agents, got %d", len(procs))
+	}
+	if procs[0].PID != 2001 || procs[0].Agent != "claude" || procs[0].Command != "claude" || procs[0].RSSMB != 0 {
+		t.Errorf("unexpected fallback proc 0: %+v", procs[0])
+	}
+	if procs[1].PID != 2002 || procs[1].Agent != "gemini" || procs[1].Command != "node /usr/local/bin/gemini --flag a b" || procs[1].RSSMB != 0 {
+		t.Errorf("unexpected fallback proc 1: %+v", procs[1])
+	}
+}
