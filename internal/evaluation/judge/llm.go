@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,18 +145,17 @@ func TestConnection(cfg store.JudgeConfigRecord) error {
 		if err != nil {
 			return err
 		}
-		if cfg.Provider == "openai_compatible" && isLoopbackHost(endpoint.Hostname()) {
+		if cfg.Provider == "openai_compatible" && endpoint.probeURL != "" {
 			// Probe local Ollama /api/tags quickly
-			probeURL := url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: "/api/tags"}
 			client := &http.Client{Timeout: 4 * time.Second}
-			resp, err := client.Get(probeURL.String())
+			resp, err := client.Get(endpoint.probeURL)
 			if err == nil {
 				_ = resp.Body.Close()
 				return nil
 			}
 		}
 		// Run a minimal 1-line grading sanity check
-		_, err = p.callAPI(context.Background(), endpoint, key, `Return strictly JSON: {"verdicts":[{"status":"PASS","score":10,"max":10,"dimension":"output_quality","explanation":"Connection ok"}]}`)
+		_, err = p.callAPI(context.Background(), endpoint.targetURL, key, `Return strictly JSON: {"verdicts":[{"status":"PASS","score":10,"max":10,"dimension":"output_quality","explanation":"Connection ok"}]}`)
 		return err
 
 	default:
@@ -241,14 +240,20 @@ func (p *HTTPProvider) Judge(req Request) ([]Verdict, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := p.callAPI(context.Background(), endpoint, key, buildJudgePrompt(req))
+	raw, err := p.callAPI(context.Background(), endpoint.targetURL, key, buildJudgePrompt(req))
 	if err != nil {
 		return nil, err
 	}
 	return parseJudgeVerdicts(raw)
 }
 
-func (p *HTTPProvider) resolveEndpointAndKey() (*url.URL, string, error) {
+type resolvedEndpoint struct {
+	targetURL  string
+	probeURL   string
+	isLoopback bool
+}
+
+func (p *HTTPProvider) resolveEndpointAndKey() (resolvedEndpoint, string, error) {
 	key := p.Config.APIKey
 	if key == "" && p.Config.APIKeyEnv != "" {
 		key = os.Getenv(p.Config.APIKeyEnv)
@@ -267,15 +272,15 @@ func (p *HTTPProvider) resolveEndpointAndKey() (*url.URL, string, error) {
 			key = os.Getenv("ANTHROPIC_API_KEY")
 		}
 		if key == "" {
-			return nil, "", errors.New("Anthropic API key or ANTHROPIC_API_KEY env var required")
+			return resolvedEndpoint{}, "", errors.New("Anthropic API key or ANTHROPIC_API_KEY env var required")
 		}
 	case "gemini":
-		model := p.Config.Model
-		if model == "" {
-			model = "gemini-2.5-flash"
+		modelSlug, err := sanitizeModelSlug(p.Config.Model)
+		if err != nil {
+			return resolvedEndpoint{}, "", err
 		}
 		if rawEndpoint == "" {
-			rawEndpoint = fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", url.PathEscape(model))
+			rawEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + modelSlug + ":generateContent"
 		}
 		if key == "" {
 			key = os.Getenv("GEMINI_API_KEY")
@@ -284,77 +289,156 @@ func (p *HTTPProvider) resolveEndpointAndKey() (*url.URL, string, error) {
 			key = os.Getenv("GOOGLE_API_KEY")
 		}
 		if key == "" {
-			return nil, "", errors.New("Gemini API key or GEMINI_API_KEY env var required")
+			return resolvedEndpoint{}, "", errors.New("Gemini API key or GEMINI_API_KEY env var required")
 		}
 	}
 
-	parsed, err := validateJudgeEndpoint(rawEndpoint)
+	resolved, err := validateJudgeEndpoint(p.Config.Provider, rawEndpoint, p.Config.Model)
 	if err != nil {
-		return nil, "", err
+		return resolvedEndpoint{}, "", err
 	}
 
-	if p.Config.Provider == "openai_compatible" && key == "" && !isLoopbackHost(parsed.Hostname()) {
+	if p.Config.Provider == "openai_compatible" && key == "" && !resolved.isLoopback {
 		if envKey := os.Getenv("OPENAI_API_KEY"); envKey != "" {
 			key = envKey
 		} else {
-			return nil, "", errors.New("API key required for remote OpenAI-compatible endpoint")
+			return resolvedEndpoint{}, "", errors.New("API key required for remote OpenAI-compatible endpoint")
 		}
 	}
-	return parsed, key, nil
+	return resolved, key, nil
 }
 
-func validateJudgeEndpoint(raw string) (*url.URL, error) {
+func sanitizeModelSlug(model string) (string, error) {
+	if model == "" {
+		return "gemini-2.5-flash", nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(model); i++ {
+		c := model[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			return "", fmt.Errorf("invalid model name %q", model)
+		}
+	}
+	return b.String(), nil
+}
+
+func resolveAllowedJudgeHost(host string) (safeHost string, isLoopback bool, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "localhost":
+		return "localhost", true, true
+	case "127.0.0.1":
+		return "127.0.0.1", true, true
+	case "::1", "[::1]":
+		return "[::1]", true, true
+	case "api.openai.com":
+		return "api.openai.com", false, true
+	case "api.anthropic.com":
+		return "api.anthropic.com", false, true
+	case "generativelanguage.googleapis.com":
+		return "generativelanguage.googleapis.com", false, true
+	case "openrouter.ai":
+		return "openrouter.ai", false, true
+	case "api.groq.com":
+		return "api.groq.com", false, true
+	case "api.together.xyz":
+		return "api.together.xyz", false, true
+	case "api.fireworks.ai":
+		return "api.fireworks.ai", false, true
+	case "api.deepseek.com":
+		return "api.deepseek.com", false, true
+	case "api.mistral.ai":
+		return "api.mistral.ai", false, true
+	case "api.x.ai":
+		return "api.x.ai", false, true
+	default:
+		return "", false, false
+	}
+}
+
+func validateJudgeEndpoint(provider, raw, model string) (resolvedEndpoint, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("invalid endpoint URL: %w", err)
+		return resolvedEndpoint{}, fmt.Errorf("invalid endpoint URL: %w", err)
 	}
 	if u.User != nil {
-		return nil, errors.New("endpoint URL must not contain user credentials")
+		return resolvedEndpoint{}, errors.New("endpoint URL must not contain user credentials")
 	}
-	host := u.Hostname()
-	if host == "" {
-		return nil, errors.New("endpoint URL must include a host")
+	safeHost, isLoopback, ok := resolveAllowedJudgeHost(u.Hostname())
+	if !ok {
+		return resolvedEndpoint{}, fmt.Errorf("unsupported judge endpoint host %q (use localhost/127.0.0.1 or a supported provider host)", u.Hostname())
 	}
-	loopback := isLoopbackHost(host)
+
+	var safeScheme string
 	switch u.Scheme {
 	case "https":
+		safeScheme = "https"
 	case "http":
-		if !loopback {
-			return nil, errors.New("non-localhost judge endpoints must use https")
+		if !isLoopback {
+			return resolvedEndpoint{}, errors.New("non-localhost judge endpoints must use https")
 		}
+		safeScheme = "http"
 	default:
-		return nil, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
+		return resolvedEndpoint{}, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
 	}
-	if !loopback {
-		if ip := net.ParseIP(host); ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
-			return nil, errors.New("private or link-local IP addresses are not allowed for remote judge endpoints")
+
+	safeHostPort := safeHost
+	if rawPort := u.Port(); rawPort != "" {
+		portNum, err := strconv.Atoi(rawPort)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return resolvedEndpoint{}, fmt.Errorf("invalid endpoint port %q", rawPort)
+		}
+		safeHostPort = safeHost + ":" + strconv.Itoa(portNum)
+	}
+
+	var safePath string
+	switch provider {
+	case "anthropic":
+		safePath = "/v1/messages"
+	case "gemini":
+		modelSlug, err := sanitizeModelSlug(model)
+		if err != nil {
+			return resolvedEndpoint{}, err
+		}
+		if strings.HasPrefix(u.Path, "/v1beta/models/") && strings.HasSuffix(u.Path, ":generateContent") {
+			inner := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/v1beta/models/"), ":generateContent")
+			if parsedSlug, err := sanitizeModelSlug(inner); err == nil && parsedSlug != "" {
+				modelSlug = parsedSlug
+			}
+		}
+		safePath = "/v1beta/models/" + modelSlug + ":generateContent"
+	default:
+		switch u.Path {
+		case "", "/v1/chat/completions":
+			safePath = "/v1/chat/completions"
+		case "/api/chat":
+			safePath = "/api/chat"
+		case "/api/v1/chat/completions":
+			safePath = "/api/v1/chat/completions"
+		case "/openai/v1/chat/completions":
+			safePath = "/openai/v1/chat/completions"
+		case "/chat/completions":
+			safePath = "/chat/completions"
+		default:
+			return resolvedEndpoint{}, fmt.Errorf("unsupported OpenAI-compatible endpoint path %q", u.Path)
 		}
 	}
-	clean := &url.URL{
-		Scheme:   u.Scheme,
-		Host:     u.Host,
-		Path:     u.Path,
-		RawQuery: u.RawQuery,
+
+	res := resolvedEndpoint{
+		targetURL:  safeScheme + "://" + safeHostPort + safePath,
+		isLoopback: isLoopback,
 	}
-	return clean, nil
+	if isLoopback {
+		res.probeURL = safeScheme + "://" + safeHostPort + "/api/tags"
+	}
+	return res, nil
 }
 
-func isLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
-		return true
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
-}
-
-func (p *HTTPProvider) callAPI(ctx context.Context, endpoint *url.URL, apiKey, prompt string) (string, error) {
+func (p *HTTPProvider) callAPI(ctx context.Context, targetURL, apiKey, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
-	targetURL := endpoint.String()
 	var bodyBytes []byte
 	var req *http.Request
 	var err error
