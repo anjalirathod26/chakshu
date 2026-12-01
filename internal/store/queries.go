@@ -90,7 +90,16 @@ CREATE TABLE IF NOT EXISTS skill_inventory (
   findings_count INTEGER,
   findings TEXT,
   discovered_at TEXT,
-  last_seen_at TEXT
+  last_seen_at TEXT,
+  description TEXT NOT NULL DEFAULT '',
+  declared_version TEXT NOT NULL DEFAULT '',
+  content_fingerprint TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '',
+  agent_hint TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  companion_files TEXT NOT NULL DEFAULT '[]',
+  latest_version_id TEXT NOT NULL DEFAULT '',
+  version_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS plugin_inventory (
@@ -335,19 +344,29 @@ FROM mcp_inventory ORDER BY server_name ASC;`
 
 	queryUpsertSkill = `
 INSERT INTO skill_inventory (
-	id, skill_name, manifest_path, sha256_hash, trust_status, findings_count, findings, discovered_at, last_seen_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	id, skill_name, manifest_path, sha256_hash, trust_status, findings_count, findings, discovered_at, last_seen_at,
+	description, declared_version, content_fingerprint, scope, agent_hint, tags, companion_files, latest_version_id, version_count
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	manifest_path = excluded.manifest_path,
 	sha256_hash = excluded.sha256_hash,
 	trust_status = excluded.trust_status,
 	findings_count = excluded.findings_count,
 	findings = excluded.findings,
-	last_seen_at = excluded.last_seen_at;`
+	last_seen_at = excluded.last_seen_at,
+	description = CASE WHEN excluded.description != '' THEN excluded.description ELSE skill_inventory.description END,
+	declared_version = CASE WHEN excluded.declared_version != '' THEN excluded.declared_version ELSE skill_inventory.declared_version END,
+	content_fingerprint = CASE WHEN excluded.content_fingerprint != '' THEN excluded.content_fingerprint ELSE skill_inventory.content_fingerprint END,
+	scope = CASE WHEN excluded.scope != '' THEN excluded.scope ELSE skill_inventory.scope END,
+	agent_hint = CASE WHEN excluded.agent_hint != '' THEN excluded.agent_hint ELSE skill_inventory.agent_hint END,
+	tags = CASE WHEN excluded.tags != '[]' AND excluded.tags != '' THEN excluded.tags ELSE skill_inventory.tags END,
+	companion_files = CASE WHEN excluded.companion_files != '[]' AND excluded.companion_files != '' THEN excluded.companion_files ELSE skill_inventory.companion_files END,
+	latest_version_id = CASE WHEN excluded.latest_version_id != '' THEN excluded.latest_version_id ELSE skill_inventory.latest_version_id END,
+	version_count = CASE WHEN excluded.version_count > 0 THEN excluded.version_count ELSE skill_inventory.version_count END;`
 
-	queryListSkills = `
-SELECT id, skill_name, manifest_path, sha256_hash, trust_status, findings_count, COALESCE(findings, ''), discovered_at, last_seen_at
-FROM skill_inventory ORDER BY skill_name ASC;`
+	querySkillColumns = `id, skill_name, manifest_path, sha256_hash, trust_status, findings_count, COALESCE(findings, ''), discovered_at, last_seen_at, COALESCE(description, ''), COALESCE(declared_version, ''), COALESCE(content_fingerprint, ''), COALESCE(scope, ''), COALESCE(agent_hint, ''), COALESCE(tags, '[]'), COALESCE(companion_files, '[]'), COALESCE(latest_version_id, ''), COALESCE(version_count, 0)`
+
+	queryListSkills = `SELECT ` + querySkillColumns + ` FROM skill_inventory ORDER BY skill_name ASC, id ASC;`
 
 	queryUpsertPlugin = `
 INSERT INTO plugin_inventory (

@@ -178,7 +178,16 @@ export interface SkillRecord {
   skill_name: string;
   manifest_path: string;
   sha256_hash: string;
-  trust_status: 'verified' | 'flagged' | 'untrusted';
+  content_fingerprint?: string;
+  description?: string;
+  declared_version?: string;
+  scope?: string;
+  agent_hint?: string;
+  tags?: string[];
+  companion_files?: string[];
+  latest_version_id?: string;
+  version_count?: number;
+  trust_status: 'verified' | 'flagged' | 'untrusted' | string;
   findings_count: number;
   findings?: string[];
   discovered_at: string;
@@ -527,4 +536,551 @@ export interface ApprovalFilterParams {
   order?: 'asc' | 'desc';
   limit?: number;
   offset?: number;
+}
+
+// --- Skill Intelligence & Benchmarking Types ---
+
+export type EvalStatus = 'PASS' | 'FAIL' | 'PARTIAL' | 'NOT_APPLICABLE' | 'UNOBSERVABLE' | 'UNEVALUATED';
+export type SecurityVerdict = 'CLEAN' | 'WARNING' | 'VIOLATION';
+export type ExecutionType = 'skill' | 'baseline';
+
+export interface SkillVersion {
+  id: string;
+  skill_id: string;
+  skill_name: string;
+  revision_number: number;
+  version_label: string;
+  declared_version?: string;
+  manifest_path: string;
+  manifest_hash: string;
+  content_fingerprint: string;
+  description?: string;
+  author?: string;
+  scope?: string;
+  agent_hint?: string;
+  tags?: string[];
+  companion_files?: string[];
+  instructions?: string;
+  line_count: number;
+  parent_version_id?: string;
+  change_summary?: string;
+  trust_status: string;
+  findings?: string[];
+  discovered_at: string;
+  last_seen_at: string;
+}
+
+export interface ActionExpectation {
+  tool: string;
+  arg_contains?: string;
+  arg_regex?: string;
+  output_contains?: string;
+  min_calls?: number;
+  reason?: string;
+}
+
+export interface OutcomeExpectation {
+  description: string;
+  output_contains?: string;
+  output_regex?: string;
+  require_zero_failures?: boolean;
+  max_tool_calls?: number;
+  max_duration_ms?: number;
+}
+
+export interface BaselineConfig {
+  allow_no_skill_comparison: boolean;
+  baseline_notes?: string;
+  fixture_tag?: string;
+}
+
+export interface RuleCondition {
+  type: string;
+  tool_names?: string[];
+  arg_key?: string;
+  arg_contains?: string;
+  arg_regex?: string;
+  forbidden_arg?: string;
+  output_contains?: string;
+  output_regex?: string;
+  expected_status?: string;
+  require_exit_zero?: boolean;
+  min_count?: number;
+  max_count?: number;
+  max_retries?: number;
+  max_duration_ms?: number;
+}
+
+export interface RuleApplicability {
+  execution_types?: ExecutionType[];
+  agents?: string[];
+  scenario_ids?: string[];
+  tags_any?: string[];
+  require_skill?: string;
+}
+
+export interface EvaluationRule {
+  id: string;
+  profile_id: string;
+  version: number;
+  name: string;
+  description?: string;
+  dimension: string;
+  method: 'deterministic' | 'human' | 'llm_judge' | string;
+  scope: 'action' | 'execution' | string;
+  condition: RuleCondition;
+  reward_points: number;
+  penalty_points: number;
+  severity: 'low' | 'medium' | 'high' | 'critical' | string;
+  applicability?: RuleApplicability;
+  required: boolean;
+  evidence_requirements?: string;
+  enabled: boolean;
+}
+
+export interface EvaluationDimension {
+  id: string;
+  profile_id: string;
+  key: string;
+  name: string;
+  description?: string;
+  weight: number;
+  is_security: boolean;
+  display_order: number;
+}
+
+export interface EvaluationProfile {
+  id: string;
+  name: string;
+  description?: string;
+  version: number;
+  pass_threshold: number;
+  is_builtin: boolean;
+  dimensions: EvaluationDimension[];
+  rules?: EvaluationRule[];
+}
+
+export interface BenchmarkScenario {
+  id: string;
+  suite_id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  tags?: string[];
+  input_prompt: string;
+  target_skill?: string;
+  target_skill_version?: string;
+  expected_outcomes?: OutcomeExpectation[];
+  required_actions?: ActionExpectation[];
+  forbidden_actions?: ActionExpectation[];
+  profile_id?: string;
+  custom_rules?: EvaluationRule[];
+  baseline?: BaselineConfig;
+}
+
+export interface BenchmarkSuite {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  tags?: string[];
+  target_skill?: string;
+  profile_id?: string;
+  template_id?: string;
+  version: number;
+  schema_version: string;
+  scenarios?: BenchmarkScenario[];
+  scenario_count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AttributedCallSummary {
+  call_id: string;
+  step_index: number;
+  tool: string;
+  kind: string;
+  underlying_tool?: string;
+  status: string;
+  exit_code?: number;
+  duration_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  tokens_estimated: boolean;
+  input_preview?: string;
+  output_preview?: string;
+  attribution_role: string;
+  attribution_confidence: number;
+  security_risks?: string[];
+  timestamp: string;
+}
+
+export interface CandidateInvocation {
+  session_id: string;
+  short_session_id: string;
+  skill_name: string;
+  agent: string;
+  model: string;
+  trigger_call_id: string;
+  prompt_text?: string;
+  attribution_method: string;
+  attribution_confidence: number;
+  attributed_call_ids: string[];
+  total_session_calls: number;
+  window_action_count: number;
+  timestamp: string;
+}
+
+export interface ExecutionAssociation {
+  id: string;
+  session_id: string;
+  short_session_id: string;
+  suite_id?: string;
+  scenario_id?: string;
+  skill_id?: string;
+  skill_name?: string;
+  skill_version_id?: string;
+  skill_fingerprint?: string;
+  version_match_method?: string;
+  execution_type: ExecutionType;
+  agent: string;
+  model: string;
+  cwd?: string;
+  fixture_tag?: string;
+  prompt_text?: string;
+  trigger_call_id?: string;
+  attributed_call_ids: string[];
+  attribution_method: string;
+  attribution_confidence: number;
+  total_calls: number;
+  failed_calls: number;
+  duration_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  tokens_available: boolean;
+  security_findings_count: number;
+  label?: string;
+  notes?: string;
+  calls?: AttributedCallSummary[];
+  created_at: string;
+}
+
+export interface DimensionScore {
+  dimension: string;
+  name: string;
+  weight: number;
+  is_security: boolean;
+  status: EvalStatus;
+  score: number | null;
+  earned_rewards: number;
+  applied_penalties: number;
+  applicable_max_rewards: number;
+  passed_count: number;
+  failed_count: number;
+  unobservable_count: number;
+  not_applicable_count: number;
+}
+
+export interface ScoreBreakdown {
+  scoring_version: string;
+  status: EvalStatus;
+  final_score: number | null;
+  raw_normalized_score: number | null;
+  weighted_dimension_score: number | null;
+  deterministic_score: number | null;
+  earned_rewards: number;
+  applied_penalties: number;
+  human_reward_delta: number;
+  human_penalty_delta: number;
+  applicable_max_rewards: number;
+  pass_threshold: number;
+  required_gate_failed: boolean;
+  failed_required_rules?: string[];
+  human_override_verdict?: EvalStatus;
+  applicable_rules_count: number;
+  excluded_rules_count: number;
+  unobservable_rules_count: number;
+  deduplicated_matches: number;
+  missing_telemetry_notes?: string[];
+  dimensions: DimensionScore[];
+  security_verdict: SecurityVerdict;
+  security_findings_count: number;
+  security_findings?: string[];
+}
+
+export interface ActionJudgment {
+  id: string;
+  run_id: string;
+  rule_id: string;
+  rule_name: string;
+  dimension: string;
+  method: string;
+  scope: string;
+  severity: string;
+  required: boolean;
+  target_call_id?: string;
+  status: EvalStatus;
+  earned_reward: number;
+  applied_penalty: number;
+  max_reward: number;
+  explanation: string;
+  evidence_ids?: string[];
+}
+
+export interface EvaluationEvidence {
+  id: string;
+  run_id: string;
+  rule_id?: string;
+  call_id?: string;
+  evidence_type: string;
+  evidence_fingerprint: string;
+  summary: string;
+  redacted_snippet?: string;
+}
+
+export interface HumanFeedback {
+  id: string;
+  run_id: string;
+  target_call_id?: string;
+  dimension?: string;
+  verdict: EvalStatus;
+  reward_points: number;
+  penalty_points: number;
+  comment: string;
+  evidence_refs?: string[];
+  reviewer?: string;
+  created_at: string;
+}
+
+export interface ImprovementInsight {
+  id: string;
+  skill_id?: string;
+  skill_name?: string;
+  skill_version_id?: string;
+  category: string;
+  severity: string;
+  title: string;
+  description: string;
+  recommended_change: string;
+  target_section_hint?: string;
+  evidence_run_ids?: string[];
+  evidence_call_ids?: string[];
+  evidence_scenario_id?: string;
+}
+
+export interface EvaluationRun {
+  id: string;
+  execution_id: string;
+  session_id: string;
+  suite_id?: string;
+  scenario_id?: string;
+  scenario_name?: string;
+  profile_id: string;
+  profile_version: number;
+  skill_id?: string;
+  skill_name?: string;
+  skill_version_id?: string;
+  skill_fingerprint?: string;
+  execution_type: ExecutionType;
+  agent: string;
+  model: string;
+  scoring_version: string;
+  status: EvalStatus;
+  score: number | null;
+  security_verdict: SecurityVerdict;
+  breakdown: ScoreBreakdown;
+  duration_ms: number;
+  total_tokens: number;
+  tokens_available: boolean;
+  tool_call_count: number;
+  estimated_cost_usd: number;
+  judgments?: ActionJudgment[];
+  evidence?: EvaluationEvidence[];
+  feedback?: HumanFeedback[];
+  recommendations?: ImprovementInsight[];
+  calls_snapshot?: AttributedCallSummary[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RegressionFinding {
+  scenario_id?: string;
+  scenario_name?: string;
+  dimension?: string;
+  severity: string;
+  summary: string;
+  score_before?: number | null;
+  score_after?: number | null;
+  delta?: number | null;
+  run_id_before?: string;
+  run_id_after?: string;
+}
+
+export interface SkillHealthItem {
+  skill_id: string;
+  skill_name: string;
+  latest_version_label?: string;
+  content_fingerprint?: string;
+  version_count: number;
+  run_count: number;
+  average_score: number | null;
+  pass_rate: number;
+  status: string;
+  reason: string;
+}
+
+export interface SkillIntelOverview {
+  total_skills: number;
+  total_skill_versions: number;
+  total_suites: number;
+  total_executions: number;
+  total_evaluation_runs: number;
+  evaluated_runs_count: number;
+  average_score: number | null;
+  pass_rate: number;
+  regression_alerts: RegressionFinding[];
+  skills_needing_improvement: SkillHealthItem[];
+  recent_runs: EvaluationRun[];
+  insights: ImprovementInsight[];
+}
+
+export interface ScoreTrendPoint {
+  run_id: string;
+  skill_version_id?: string;
+  scenario_name?: string;
+  score: number;
+  status: string;
+  timestamp: string;
+}
+
+export interface SkillDetailResponse {
+  skill: SkillRecord;
+  latest_version?: SkillVersion;
+  versions: SkillVersion[];
+  agents_used: string[];
+  models_used: string[];
+  attached_executions: ExecutionAssociation[];
+  detected_invocations: CandidateInvocation[];
+  benchmark_runs: EvaluationRun[];
+  score_trend: ScoreTrendPoint[];
+  average_score: number | null;
+  pass_rate: number;
+  insights: ImprovementInsight[];
+}
+
+export interface SideAggregate {
+  label: string;
+  sample_size: number;
+  evaluated_count: number;
+  unevaluated_count: number;
+  pass_count: number;
+  fail_count: number;
+  success_rate: number;
+  mean_score: number | null;
+  dimension_scores: Record<string, number>;
+  mean_duration_ms: number;
+  mean_tokens: number | null;
+  tokens_available_runs: number;
+  tokens_missing_runs: number;
+  mean_tool_calls: number;
+  mean_cost_usd: number;
+  security_violations: number;
+  security_warnings: number;
+  security_findings_total: number;
+  agents: string[];
+  models: string[];
+  skill_fingerprints?: string[];
+}
+
+export interface PairedScenarioDelta {
+  scenario_id: string;
+  scenario_name: string;
+  trials_a: number;
+  trials_b: number;
+  success_rate_a: number;
+  success_rate_b: number;
+  score_a: number | null;
+  score_b: number | null;
+  score_delta: number | null;
+  duration_delta_ms: number;
+  tool_calls_delta: number;
+  security_verdict_a: string;
+  security_verdict_b: string;
+  outcome: string;
+  regression_reason?: string;
+}
+
+export interface ComparisonReport {
+  mode: string;
+  compatibility: 'COMPATIBLE' | 'PARTIAL_CAVEATS' | 'INCOMPATIBLE' | string;
+  compatibility_warnings: string[];
+  statistical_confidence: string;
+  statistical_note: string;
+  overall_outcome: string;
+  score_delta: number | null;
+  success_rate_delta: number;
+  duration_delta_ms: number;
+  tool_calls_delta: number;
+  dimension_deltas: Record<string, number>;
+  side_a: SideAggregate;
+  side_b: SideAggregate;
+  paired_scenarios: PairedScenarioDelta[];
+  paired_count: number;
+  missing_in_a: string[];
+  missing_in_b: string[];
+  regressions: RegressionFinding[];
+}
+
+export interface LocalAgentOption {
+  id: string;
+  name: string;
+  binary: string;
+  available: boolean;
+  path?: string;
+}
+
+export interface JudgeConfig {
+  id: string;
+  enabled: boolean;
+  consent_granted: boolean;
+  provider: 'local_agent' | 'openai_compatible' | 'anthropic' | 'gemini' | string;
+  agent_cli: string;
+  endpoint_url: string;
+  model: string;
+  api_key_env: string;
+  has_api_key: boolean;
+  updated_at?: string;
+}
+
+export interface LocalEnvKeyOption {
+  env_var: string;
+  provider_hint: string;
+  available: boolean;
+}
+
+export interface JudgeConfigResponse {
+  config: JudgeConfig;
+  available_local_agents: LocalAgentOption[];
+  available_env_keys?: LocalEnvKeyOption[];
+}
+
+export interface EvaluationSuiteRun {
+  id: string;
+  suite_id: string;
+  suite_name: string;
+  profile_id: string;
+  skill_id?: string;
+  skill_version_id?: string;
+  skill_fingerprint?: string;
+  execution_type: string;
+  agent?: string;
+  model?: string;
+  run_ids: string[];
+  total_scenarios: number;
+  evaluated_count: number;
+  passed_count: number;
+  failed_count: number;
+  average_score: number | null;
+  security_verdict: string;
+  created_at: string;
 }

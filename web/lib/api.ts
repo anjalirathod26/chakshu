@@ -18,6 +18,19 @@ import {
   SessionApprovalsResponse,
   ApprovalDetailResponse,
   GlobalApprovalAnalytics,
+  SkillIntelOverview,
+  SkillDetailResponse,
+  SkillVersion,
+  BenchmarkSuite,
+  BenchmarkScenario,
+  ExecutionAssociation,
+  CandidateInvocation,
+  EvaluationProfile,
+  EvaluationRule,
+  EvaluationRun,
+  ComparisonReport,
+  JudgeConfigResponse,
+  EvaluationSuiteRun,
 } from './types';
 
 export async function fetchCalls(params?: CallsFilterParams): Promise<CallsResult> {
@@ -243,5 +256,387 @@ export async function fetchApprovalAnalytics(params?: ApprovalFilterParams): Pro
   if (!res.ok) {
     throw new Error(`Failed to fetch approval analytics: ${res.statusText}`);
   }
+  return res.json();
+}
+
+// --- Skill Intelligence & Benchmarking APIs ---
+
+export async function fetchSkillIntelOverview(scan = false): Promise<SkillIntelOverview> {
+  const res = await fetch(`/api/skill-intel/overview${scan ? '?scan=true' : ''}`);
+  if (!res.ok) throw new Error(`Failed to load Skill Intelligence overview: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchSkillDetail(skillId: string): Promise<SkillDetailResponse> {
+  const res = await fetch(`/api/skills/${encodeURIComponent(skillId)}`);
+  if (!res.ok) throw new Error(`Failed to load skill detail: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchSkillVersions(skillId: string): Promise<SkillVersion[]> {
+  const res = await fetch(`/api/skills/${encodeURIComponent(skillId)}/versions`);
+  if (!res.ok) throw new Error(`Failed to load skill versions: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchBenchmarkTemplates(): Promise<BenchmarkSuite[]> {
+  const res = await fetch('/api/benchmarks/templates');
+  if (!res.ok) throw new Error(`Failed to load benchmark templates: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchBenchmarkSuites(): Promise<BenchmarkSuite[]> {
+  const res = await fetch('/api/benchmarks/suites');
+  if (!res.ok) throw new Error(`Failed to load benchmark suites: ${res.statusText}`);
+  return res.json();
+}
+
+export async function createBenchmarkSuite(payload: Partial<BenchmarkSuite>): Promise<BenchmarkSuite> {
+  const res = await fetch('/api/benchmarks/suites', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function deleteBenchmarkSuite(suiteId: string): Promise<void> {
+  const res = await fetch(`/api/benchmarks/suites/${encodeURIComponent(suiteId)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Failed to delete suite: ${res.statusText}`);
+}
+
+export async function importBenchmarkSuite(content: string, format: 'json' | 'yaml'): Promise<BenchmarkSuite> {
+  const res = await fetch('/api/benchmarks/suites/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ format, content }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function exportBenchmarkSuite(suiteId: string, format: 'json' | 'yaml'): Promise<string> {
+  const res = await fetch(`/api/benchmarks/suites/${encodeURIComponent(suiteId)}/export?format=${format}`);
+  if (!res.ok) throw new Error(`Failed to export suite: ${res.statusText}`);
+  return res.text();
+}
+
+export async function createBenchmarkScenario(suiteId: string, sc: Partial<BenchmarkScenario>): Promise<BenchmarkScenario> {
+  const res = await fetch(`/api/benchmarks/suites/${encodeURIComponent(suiteId)}/scenarios`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sc),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function updateBenchmarkScenario(scenarioId: string, sc: Partial<BenchmarkScenario>): Promise<BenchmarkScenario> {
+  const res = await fetch(`/api/benchmarks/scenarios/${encodeURIComponent(scenarioId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sc),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function deleteBenchmarkScenario(scenarioId: string): Promise<void> {
+  const res = await fetch(`/api/benchmarks/scenarios/${encodeURIComponent(scenarioId)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Failed to delete scenario: ${res.statusText}`);
+}
+
+export async function fetchEvaluationExecutions(params?: {
+  suite_id?: string;
+  scenario_id?: string;
+  skill_id?: string;
+  include_candidates?: boolean;
+}): Promise<{
+  items: ExecutionAssociation[];
+  total: number;
+  candidate_invocations: CandidateInvocation[];
+  available_sessions: SessionSummary[];
+}> {
+  const q = new URLSearchParams();
+  if (params?.suite_id) q.set('suite_id', params.suite_id);
+  if (params?.scenario_id) q.set('scenario_id', params.scenario_id);
+  if (params?.skill_id) q.set('skill_id', params.skill_id);
+  q.set('include_candidates', params?.include_candidates === false ? '0' : '1');
+  const res = await fetch(`/api/evaluation/executions?${q.toString()}`);
+  if (!res.ok) throw new Error(`Failed to fetch executions: ${res.statusText}`);
+  const data = await res.json();
+  if (Array.isArray(data)) {
+    return { items: data, total: data.length, candidate_invocations: [], available_sessions: [] };
+  }
+  return data;
+}
+
+export async function fetchExecutionDetail(execId: string): Promise<{
+  execution: ExecutionAssociation;
+  window_calls: UICall[];
+  runs: EvaluationRun[];
+}> {
+  const res = await fetch(`/api/evaluation/executions/${encodeURIComponent(execId)}`);
+  if (!res.ok) throw new Error(`Failed to inspect execution: ${res.statusText}`);
+  return res.json();
+}
+
+export async function attachExecution(payload: {
+  session_id: string;
+  suite_id?: string;
+  scenario_id?: string;
+  skill_id?: string;
+  skill_name?: string;
+  skill_version_id?: string;
+  execution_type: 'skill' | 'baseline';
+  trigger_call_id?: string;
+  fixture_tag?: string;
+  label?: string;
+  notes?: string;
+  evaluate_now?: boolean;
+  profile_id?: string;
+}): Promise<any> {
+  const res = await fetch('/api/evaluation/executions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function autoEvaluateSkills(payload?: {
+  skill_id?: string;
+  limit?: number;
+}): Promise<{ evaluated_count: number; runs: EvaluationRun[] }> {
+  const res = await fetch('/api/evaluation/auto-evaluate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || { limit: 5 }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function detachExecution(execId: string): Promise<void> {
+  const res = await fetch(`/api/evaluation/executions/${encodeURIComponent(execId)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Failed to detach execution: ${res.statusText}`);
+}
+
+export async function fetchEvaluationProfiles(): Promise<EvaluationProfile[]> {
+  const res = await fetch('/api/evaluation/profiles');
+  if (!res.ok) throw new Error(`Failed to load profiles: ${res.statusText}`);
+  return res.json();
+}
+
+export async function createEvaluationProfile(payload: Partial<EvaluationProfile>): Promise<EvaluationProfile> {
+  const res = await fetch('/api/evaluation/profiles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function updateEvaluationProfile(profileId: string, payload: Partial<EvaluationProfile>): Promise<EvaluationProfile> {
+  const res = await fetch(`/api/evaluation/profiles/${encodeURIComponent(profileId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Failed to update profile: ${res.statusText}`);
+  return res.json();
+}
+
+export async function createEvaluationRule(profileId: string, rule: Partial<EvaluationRule>): Promise<EvaluationRule> {
+  const res = await fetch(`/api/evaluation/profiles/${encodeURIComponent(profileId)}/rules`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(rule),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function deleteEvaluationRule(ruleId: string): Promise<void> {
+  const res = await fetch(`/api/evaluation/rules/${encodeURIComponent(ruleId)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Failed to delete rule: ${res.statusText}`);
+}
+
+export async function startEvaluationRun(payload: {
+  execution_id?: string;
+  suite_id?: string;
+  profile_id?: string;
+  enable_llm_judge?: boolean;
+}): Promise<any> {
+  const res = await fetch('/api/evaluation/runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function fetchEvaluationRuns(params?: {
+  skill_id?: string;
+  suite_id?: string;
+  scenario_id?: string;
+}): Promise<EvaluationRun[]> {
+  const q = new URLSearchParams();
+  if (params?.skill_id) q.set('skill_id', params.skill_id);
+  if (params?.suite_id) q.set('suite_id', params.suite_id);
+  if (params?.scenario_id) q.set('scenario_id', params.scenario_id);
+  const qs = q.toString();
+  const res = await fetch(`/api/evaluation/runs${qs ? `?${qs}` : ''}`);
+  if (!res.ok) throw new Error(`Failed to fetch evaluation runs: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchEvaluationRunDetail(runId: string): Promise<EvaluationRun> {
+  const res = await fetch(`/api/evaluation/runs/${encodeURIComponent(runId)}`);
+  if (!res.ok) throw new Error(`Failed to fetch run report: ${res.statusText}`);
+  return res.json();
+}
+
+export async function submitHumanFeedback(
+  runId: string,
+  payload: {
+    target_call_id?: string;
+    dimension?: string;
+    verdict: 'PASS' | 'FAIL' | 'PARTIAL';
+    reward_points: number;
+    penalty_points: number;
+    comment: string;
+    reviewer?: string;
+  }
+): Promise<EvaluationRun> {
+  const res = await fetch(`/api/evaluation/runs/${encodeURIComponent(runId)}/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function compareEvaluations(payload: {
+  mode: string;
+  suite_id?: string;
+  skill_id?: string;
+  skill_b?: string;
+  version_a?: string;
+  version_b?: string;
+  run_ids_a?: string[];
+  run_ids_b?: string[];
+  agent_a?: string;
+  agent_b?: string;
+  model_a?: string;
+  model_b?: string;
+  label_a?: string;
+  label_b?: string;
+}): Promise<ComparisonReport> {
+  const res = await fetch('/api/evaluation/compare', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function exportEvaluationReportJSON(runId: string): Promise<any> {
+  const res = await fetch(`/api/evaluation/runs/${encodeURIComponent(runId)}/export`);
+  if (res.ok) {
+    return res.json();
+  }
+  // Fallback to full EvaluationRun snapshot
+  return fetchEvaluationRunDetail(runId);
+}
+
+export async function fetchJudgeConfig(): Promise<JudgeConfigResponse> {
+  const res = await fetch('/api/evaluation/judge/config');
+  if (!res.ok) throw new Error(`Failed to fetch judge config: ${res.statusText}`);
+  return res.json();
+}
+
+export async function saveJudgeConfig(payload: {
+  enabled: boolean;
+  consent_granted: boolean;
+  provider: string;
+  agent_cli?: string;
+  endpoint_url?: string;
+  model?: string;
+  api_key_env?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+}): Promise<JudgeConfigResponse> {
+  const res = await fetch('/api/evaluation/judge/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+export async function testJudgeConfig(payload: {
+  provider: string;
+  agent_cli?: string;
+  endpoint_url?: string;
+  model?: string;
+  api_key_env?: string;
+  api_key?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/evaluation/judge/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Judge test failed: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchSuiteRuns(suiteId: string): Promise<EvaluationSuiteRun[]> {
+  const res = await fetch(`/api/benchmarks/suites/${encodeURIComponent(suiteId)}/runs`);
+  if (!res.ok) throw new Error(`Failed to fetch suite runs: ${res.statusText}`);
   return res.json();
 }

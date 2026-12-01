@@ -77,7 +77,7 @@ func AuditSkillManifest(manifestPath string) (*SkillAuditReport, error) {
 	}, nil
 }
 
-// DiscoverSkillPaths returns paths to all SKILL.md files in common skill locations.
+// DiscoverSkillPaths returns paths to all SKILL.md files in common global and workspace skill locations.
 func DiscoverSkillPaths(workspaceRoot string) []string {
 	var candidates []string
 
@@ -87,24 +87,50 @@ func DiscoverSkillPaths(workspaceRoot string) []string {
 			filepath.Join(home, ".gemini", "skills"),
 			filepath.Join(home, ".gemini", "antigravity-cli", "builtin", "skills"),
 			filepath.Join(home, ".claude", "skills"),
+			filepath.Join(home, ".codex", "skills"),
+			filepath.Join(home, ".agents", "skills"),
 		)
 	}
 
 	if workspaceRoot != "" {
 		candidates = append(candidates,
+			filepath.Join(workspaceRoot, ".agents", "skills"),
 			filepath.Join(workspaceRoot, ".skills"),
 			filepath.Join(workspaceRoot, "skills"),
+			filepath.Join(workspaceRoot, ".claude", "skills"),
+			filepath.Join(workspaceRoot, ".gemini", "skills"),
+			filepath.Join(workspaceRoot, ".codex", "skills"),
 		)
 	}
 
+	return DiscoverSkillPathsInRoots(candidates)
+}
+
+// DiscoverSkillPathsInRoots walks explicit candidate roots and returns deduplicated SKILL.md paths.
+func DiscoverSkillPathsInRoots(roots []string) []string {
+	seen := make(map[string]bool)
 	var found []string
-	for _, root := range candidates {
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				name := d.Name()
+				if name == ".git" || name == "node_modules" {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			if strings.EqualFold(d.Name(), "SKILL.md") {
-				found = append(found, path)
+				clean := filepath.Clean(path)
+				if !seen[clean] {
+					seen[clean] = true
+					found = append(found, clean)
+				}
 			}
 			return nil
 		})
@@ -112,28 +138,98 @@ func DiscoverSkillPaths(workspaceRoot string) []string {
 	return found
 }
 
-// ScanAndCatalogSkills inspects all found skills and saves records to the store.
+// ScanAndCatalogSkills inspects all found skills across global and workspace locations and saves records + revisions to the store.
 func ScanAndCatalogSkills(st *store.Store, workspaceRoot string) ([]store.SkillRecord, error) {
-	paths := DiscoverSkillPaths(workspaceRoot)
+	return catalogSkillManifests(st, DiscoverSkillPaths(workspaceRoot))
+}
+
+// ScanAndCatalogSkillsInRoots inspects skills solely within the given roots and records inventory + version history.
+func ScanAndCatalogSkillsInRoots(st *store.Store, roots []string) ([]store.SkillRecord, error) {
+	return catalogSkillManifests(st, DiscoverSkillPathsInRoots(roots))
+}
+
+func catalogSkillManifests(st *store.Store, paths []string) ([]store.SkillRecord, error) {
 	var records []store.SkillRecord
 	now := time.Now()
+	claimedIDs := make(map[string]string) // skillID -> manifestPath in current scan
 
 	for _, p := range paths {
 		report, err := AuditSkillManifest(p)
 		if err != nil {
 			continue
 		}
+		pkg, err := ParseSkillPackage(p)
+		if err != nil {
+			continue
+		}
+
+		skillID := resolveSkillID(st, pkg.SkillName, p, claimedIDs)
+		claimedIDs[skillID] = p
+
+		discoveredAt := now
+		changeSummary := ""
+		var versionCount int
+		var latestVersionID string
+
+		if st != nil {
+			if existingSkill, _ := st.GetSkillByManifestPath(p); existingSkill != nil && !existingSkill.DiscoveredAt.IsZero() {
+				discoveredAt = existingSkill.DiscoveredAt
+			}
+			priorVersions, _ := st.ListSkillVersions(skillID)
+			if len(priorVersions) > 0 {
+				latest := priorVersions[0]
+				if latest.ContentFingerprint != pkg.ContentFingerprint {
+					changeSummary = ComputeChangeSummary(latest.Instructions, latest.CompanionFiles, pkg.Instructions, pkg.CompanionFiles)
+				}
+			}
+			verRec, _, verErr := st.RecordSkillVersion(store.SkillVersionRecord{
+				SkillID:            skillID,
+				SkillName:          pkg.SkillName,
+				DeclaredVersion:    pkg.DeclaredVersion,
+				ManifestPath:       p,
+				ManifestHash:       pkg.ManifestHash,
+				ContentFingerprint: pkg.ContentFingerprint,
+				Description:        pkg.Description,
+				Author:             pkg.Author,
+				Scope:              pkg.Scope,
+				AgentHint:          pkg.AgentHint,
+				Tags:               pkg.Tags,
+				CompanionFiles:     pkg.CompanionFiles,
+				Instructions:       pkg.Instructions,
+				LineCount:          pkg.LineCount,
+				ChangeSummary:      changeSummary,
+				TrustStatus:        report.TrustStatus,
+				Findings:           report.Findings,
+				Metadata:           pkg.Metadata,
+				DiscoveredAt:       now,
+				LastSeenAt:         now,
+			})
+			if verErr == nil {
+				latestVersionID = verRec.ID
+			}
+			allVers, _ := st.ListSkillVersions(skillID)
+			versionCount = len(allVers)
+		}
 
 		rec := store.SkillRecord{
-			ID:            report.SkillName,
-			SkillName:     report.SkillName,
-			ManifestPath:  report.ManifestPath,
-			SHA256Hash:    report.SHA256Hash,
-			TrustStatus:   report.TrustStatus,
-			FindingsCount: report.FindingsCount,
-			Findings:      report.Findings,
-			DiscoveredAt:  now,
-			LastSeenAt:    now,
+			ID:                 skillID,
+			SkillName:          pkg.SkillName,
+			ManifestPath:       report.ManifestPath,
+			SHA256Hash:         report.SHA256Hash,
+			ContentFingerprint: pkg.ContentFingerprint,
+			Description:        pkg.Description,
+			DeclaredVersion:    pkg.DeclaredVersion,
+			Scope:              pkg.Scope,
+			AgentHint:          pkg.AgentHint,
+			Tags:               pkg.Tags,
+			CompanionFiles:     pkg.CompanionFiles,
+			LatestVersionID:    latestVersionID,
+			VersionCount:       versionCount,
+			TrustStatus:        report.TrustStatus,
+			FindingsCount:      report.FindingsCount,
+			Findings:           report.Findings,
+			DiscoveredAt:       discoveredAt,
+			LastSeenAt:         now,
 		}
 
 		if st != nil {
@@ -142,4 +238,20 @@ func ScanAndCatalogSkills(st *store.Store, workspaceRoot string) ([]store.SkillR
 		records = append(records, rec)
 	}
 	return records, nil
+}
+
+func resolveSkillID(st *store.Store, skillName, manifestPath string, claimed map[string]string) string {
+	cleanPath := filepath.Clean(manifestPath)
+	if st != nil {
+		if byPath, _ := st.GetSkillByManifestPath(cleanPath); byPath != nil && byPath.ID != "" {
+			return byPath.ID
+		}
+		if byID, _ := st.GetSkillByIDOrName(skillName); byID != nil && byID.ID == skillName && filepath.Clean(byID.ManifestPath) != cleanPath {
+			return skillName + "-" + ShortPathHash(cleanPath)
+		}
+	}
+	if prevPath, exists := claimed[skillName]; exists && filepath.Clean(prevPath) != cleanPath {
+		return skillName + "-" + ShortPathHash(cleanPath)
+	}
+	return skillName
 }
