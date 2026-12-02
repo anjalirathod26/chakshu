@@ -263,9 +263,18 @@ web/                  Next.js + TypeScript + Tailwind web dashboard
 
 ## Documentation & Community
 
-- [Architecture & Internals](ARCHITECTURE.md)
-- [Skill Intelligence & Benchmarking](docs/SKILL_INTELLIGENCE.md)
+- [Documentation Index](docs/README.md)
+- [Tool Calls & Execution Trace](docs/TOOL_CALLS.md)
+- [CLI Reference](docs/CLI_REFERENCE.md)
+- [Web Dashboard Guide](docs/WEB_DASHBOARD.md)
+- [Security Audit, Policy & Incident Response](docs/SECURITY_AND_INCIDENTS.md)
+- [Agent Memory & Context Analytics](docs/MEMORY_ANALYTICS.md)
+- [Supply-Chain Auditing (MCP, Skills & Plugins)](docs/SUPPLY_CHAIN.md)
+- [Agent Adapters, Telemetry, Import & Export](docs/AGENTS_AND_TELEMETRY.md)
+- [Skill Intelligence & Benchmarking Guide](docs/SKILL_INTELLIGENCE_GUIDE.md)
+- [Skill Intelligence Architecture](docs/SKILL_INTELLIGENCE.md)
 - [Human Approval & Intervention Tracking](docs/APPROVAL_TRACKING.md)
+- [Architecture & Internals](ARCHITECTURE.md)
 - [Agentic Development Standards](AGENTS.md)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
