@@ -27,6 +27,15 @@ Chakshu is a local-first, single-binary AI agent observability, tool-call tracin
 
 ## Quick Start
 
+**Homebrew (macOS & Linux):**
+
+```bash
+brew install qdevmahesh/tap/chakshu
+chakshu start
+```
+
+**Or build from source:**
+
 ```bash
 git clone https://github.com/qdevmahesh/chakshu.git
 cd chakshu

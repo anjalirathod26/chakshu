@@ -1,13 +1,27 @@
 ---
 title: Installation
-description: Clone Chakshu and build the single Go binary. No C compiler and no extra services.
+description: Install Chakshu with Homebrew (macOS/Linux) or build the single Go binary from source with zero CGO.
 ---
 
 # Installation
 
-Build Chakshu from source. The module path in `go.mod` is `chakshu`, so the supported install is a git clone plus `go build`.
+Install Chakshu via **Homebrew** (macOS & Linux) or build the single Go binary from source.
 
-## Build the binary
+## Homebrew (macOS & Linux)
+
+```bash
+brew install qdevmahesh/tap/chakshu
+```
+
+Confirm the binary runs:
+
+```bash
+chakshu --help
+```
+
+## Build from source
+
+The module path in `go.mod` is `chakshu`, so building from source uses a git clone plus `go build`.
 
 ```bash
 git clone https://github.com/qdevmahesh/chakshu.git

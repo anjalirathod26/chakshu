@@ -27,9 +27,8 @@ hide:
     <div class="ck-home-terminal__body" markdown="1">
 
 ```bash
-git clone https://github.com/qdevmahesh/chakshu.git
-cd chakshu && make build
-./chakshu start
+brew install qdevmahesh/tap/chakshu
+chakshu start
 # Dashboard live at http://127.0.0.1:7777
 ```
 
