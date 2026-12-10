@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -25,6 +27,7 @@ import (
 	"chakshu/internal/audit"
 	"chakshu/internal/event"
 	"chakshu/internal/formatter"
+	"chakshu/internal/importer"
 	"chakshu/internal/incident"
 	"chakshu/internal/mcp"
 	"chakshu/internal/memory"
@@ -82,6 +85,8 @@ type UISessionDetail struct {
 	Memory             *memory.SessionMemoryDetail `json:"memory,omitempty"`
 	ApprovalsSummary   *approval.ApprovalSummary   `json:"approvals_summary,omitempty"`
 	ApprovalsCount     int                         `json:"approvals_count"`
+	Approvals          []event.ApprovalEvent       `json:"approvals,omitempty"`
+	SourceFiles        []string                    `json:"source_files,omitempty"`
 }
 
 // UIMeta describes server state so the UI can show freshness and scope.
@@ -587,11 +592,75 @@ func Handler(st *store.Store) http.Handler {
 		sessionApprovals, _ := st.ApprovalsBySession(detail.Summary.SessionID)
 		apprSummary := approval.ComputeSummary(sessionApprovals)
 
+		seenSources := map[string]bool{}
+		var sourceFiles []string
+		for _, c := range calls {
+			if c.Source != "" && !seenSources[c.Source] {
+				seenSources[c.Source] = true
+				sourceFiles = append(sourceFiles, c.Source)
+			}
+		}
+
 		writeJSON(w, UISessionDetail{
 			Summary: detail.Summary, Models: detail.Models, Tools: detail.Tools, Calls: uiCalls,
 			Files: detail.Files, Risks: detail.Risks, CredentialAccesses: credentialAccesses,
 			Memory: memDetail, ApprovalsSummary: &apprSummary, ApprovalsCount: len(sessionApprovals),
+			Approvals: sessionApprovals, SourceFiles: sourceFiles,
 		})
+	})
+
+	// API: import transcript file(s) from upload or local path
+	mux.HandleFunc("/api/import", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		ct := strings.ToLower(r.Header.Get("Content-Type"))
+		if strings.HasPrefix(ct, "multipart/form-data") {
+			if err := r.ParseMultipartForm(100 << 20); err != nil {
+				http.Error(w, fmt.Sprintf("invalid multipart upload: %v", err), http.StatusBadRequest)
+				return
+			}
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				http.Error(w, "missing file field in upload", http.StatusBadRequest)
+				return
+			}
+			defer file.Close()
+			data, err := io.ReadAll(io.LimitReader(file, 100<<20))
+			if err != nil {
+				http.Error(w, fmt.Sprintf("failed to read uploaded file: %v", err), http.StatusBadRequest)
+				return
+			}
+			agent := strings.TrimSpace(r.FormValue("agent"))
+			res, err := importer.ImportBytes(st, filepath.Base(header.Filename), data, agent)
+			if err != nil {
+				http.Error(w, fmt.Sprintf("import failed: %v", err), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, res)
+			return
+		}
+
+		var req struct {
+			Path  string `json:"path"`
+			Agent string `json:"agent"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON request body", http.StatusBadRequest)
+			return
+		}
+		req.Path = strings.TrimSpace(req.Path)
+		if req.Path == "" {
+			http.Error(w, "missing path", http.StatusBadRequest)
+			return
+		}
+		res, err := importFromValidatedLocalPath(st, req.Path, strings.TrimSpace(req.Agent))
+		if err != nil {
+			http.Error(w, fmt.Sprintf("import failed: %v", err), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, res)
 	})
 
 	// API: extracted session decisions, constraints, workarounds & dead ends
@@ -1304,4 +1373,120 @@ func ServeWithOptions(ctx context.Context, st *store.Store, host string, port in
 		_ = server.Shutdown(shutdownCtx)
 		return <-errCh
 	}
+}
+
+func importFromValidatedLocalPath(st *store.Store, raw, targetAgent string) (importer.ImportStats, error) {
+	var total importer.ImportStats
+	rootDir, relPath, absPath, err := validateLocalImportPath(raw)
+	if err != nil {
+		return total, err
+	}
+
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return total, err
+	}
+	defer root.Close()
+
+	rootFS := root.FS()
+	info, err := fs.Stat(rootFS, relPath)
+	if err != nil {
+		return total, err
+	}
+
+	seenSessions := map[string]bool{}
+	seenAgents := map[string]bool{}
+	mergeStats := func(s importer.ImportStats) {
+		total.FilesProcessed += s.FilesProcessed
+		total.CallsImported += s.CallsImported
+		total.FilesSkipped += s.FilesSkipped
+		for _, sid := range s.SessionIDs {
+			if sid != "" && !seenSessions[sid] {
+				seenSessions[sid] = true
+				total.SessionIDs = append(total.SessionIDs, sid)
+			}
+		}
+		for _, ag := range s.DetectedAgents {
+			if ag != "" && !seenAgents[ag] {
+				seenAgents[ag] = true
+				total.DetectedAgents = append(total.DetectedAgents, ag)
+			}
+		}
+	}
+
+	if !info.IsDir() {
+		data, err := fs.ReadFile(rootFS, relPath)
+		if err != nil {
+			return total, err
+		}
+		s, err := importer.ImportBytes(st, absPath, data, targetAgent)
+		if err != nil {
+			return total, err
+		}
+		mergeStats(s)
+		return total, nil
+	}
+
+	err = fs.WalkDir(rootFS, relPath, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(rootFS, p)
+		if err != nil {
+			return err
+		}
+		fullPath := filepath.Join(rootDir, filepath.FromSlash(p))
+		s, err := importer.ImportBytes(st, fullPath, data, targetAgent)
+		if err != nil {
+			return err
+		}
+		mergeStats(s)
+		return nil
+	})
+	return total, err
+}
+
+func validateLocalImportPath(raw string) (string, string, string, error) {
+	if strings.ContainsRune(raw, 0) {
+		return "", "", "", fmt.Errorf("invalid path")
+	}
+	if strings.Contains(raw, "..") {
+		for _, seg := range strings.FieldsFunc(filepath.ToSlash(raw), func(r rune) bool { return r == '/' }) {
+			if seg == ".." {
+				return "", "", "", fmt.Errorf("path traversal is not allowed")
+			}
+		}
+	}
+	expanded := raw
+	if expanded == "~" || strings.HasPrefix(expanded, "~/") || strings.HasPrefix(expanded, "~\\") {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return "", "", "", fmt.Errorf("cannot resolve home directory")
+		}
+		if expanded == "~" {
+			expanded = home
+		} else {
+			expanded = filepath.Join(home, expanded[2:])
+		}
+	}
+	absPath, err := filepath.Abs(filepath.Clean(expanded))
+	if err != nil {
+		return "", "", "", fmt.Errorf("invalid path: %w", err)
+	}
+	var allowedRoots []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		allowedRoots = append(allowedRoots, filepath.Clean(home))
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		allowedRoots = append(allowedRoots, filepath.Clean(tmp))
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		allowedRoots = append(allowedRoots, filepath.Clean(cwd))
+	}
+	for _, root := range allowedRoots {
+		if rel, err := filepath.Rel(root, absPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return root, filepath.ToSlash(rel), absPath, nil
+		}
+	}
+	return "", "", "", fmt.Errorf("import path must be inside home, workspace, or temp directory")
 }
