@@ -58,7 +58,7 @@ Run these from the directory that contains the `chakshu` binary, or from anywher
 
 `kill` accepts `terminate`, `kill`, `pause`, or `resume`. It only signals processes it recognizes as agent processes.
 
-The repository includes synthetic fixtures in `examples/` for import and MCP audit. See [examples/README.md](https://github.com/qdevmahesh/chakshu/blob/main/examples/README.md):
+The repository includes synthetic fixtures in `examples/` for import and MCP audit. See [examples/README.md](https://github.com/qdevmahesh/chakshu/blob/chakshu/examples/README.md):
 
 ```bash
 ./chakshu import examples/threat-demo.jsonl
@@ -79,13 +79,14 @@ A sample GitHub Actions workflow for the eval gate is `examples/github-actions/c
 
 ```bash
 ./chakshu import ~/.codex/sessions/
-./chakshu import /path/to/transcript.jsonl --agent codex
+./chakshu import /path/to/transcript.jsonl --agent codex --show
+./chakshu session #ab12cd34 [--full]
 
 ./chakshu export --format json > telemetry.json
 ./chakshu export --format csv > telemetry.csv
 ```
 
-`--agent` accepts `codex`, `claude-code`, `gemini`, and `cursor`. Omit it to let Chakshu match adapters from the file path.
+`--agent` accepts `codex`, `claude-code`, `gemini`, `cursor`, and `generic`. Omit it to let Chakshu match adapters automatically (with universal JSON/JSONL fallback).
 
 ## Develop the dashboard or the Go code
 
