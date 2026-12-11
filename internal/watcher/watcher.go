@@ -16,7 +16,6 @@ import (
 	"chakshu/internal/adapter"
 	"chakshu/internal/approval"
 	"chakshu/internal/event"
-	graphingest "chakshu/internal/ingest"
 	"chakshu/internal/memory"
 	"chakshu/internal/policy"
 	"chakshu/internal/store"
@@ -255,12 +254,6 @@ func ingestLines(st *store.Store, ad adapter.Adapter, path, fallbackSessionID st
 	approvals := correlator.Finalize()
 	if err := st.CommitWithApprovals(path, calls, approvals, newOff); err != nil {
 		return err
-	}
-	if len(calls) > 0 {
-		_ = graphingest.SyncCallsToGraph(st, calls, "")
-	}
-	if len(approvals) > 0 {
-		_ = graphingest.SyncApprovalsToGraph(st, approvals)
 	}
 	if len(calls) > 0 {
 		policy.ProcessCalls(st, nil, calls)
